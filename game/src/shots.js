@@ -1,0 +1,234 @@
+// Staged screenshot scenes (?shot=cover|survey|map|return&seed=7).
+// Each scene plays the REAL rules forward with a simple autopilot — thrust,
+// scan, identify, survey, dock, buy — then holds the resulting frame still
+// for the camera. Same seed, same frame, every run.
+import { CONFIG } from "./config.js";
+import { distanceBetween, nearestBody, wondersSurveyed } from "./world.js";
+import { shipSpeed, brakeVector } from "./ship.js";
+
+const DT = 1 / 60;
+
+function step(state, api, thrustVec) {
+  api.stepPlaying(state, DT, thrustVec);
+}
+
+// Steer toward a point: desired velocity scales down on approach so the
+// ship arrives slowly enough to survey or dock.
+function steerTo(state, tx, ty, cruiseSpeed = 300) {
+  const ship = state.ship;
+  const dx = tx - ship.x;
+  const dy = ty - ship.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1) return brakeVector(ship);
+  const desiredSpeed = Math.min(cruiseSpeed, Math.max(24, dist * 0.9));
+  const dvx = (dx / dist) * desiredSpeed - ship.vx;
+  const dvy = (dy / dist) * desiredSpeed - ship.vy;
+  const m = Math.hypot(dvx, dvy);
+  if (m < 4) return { x: 0, y: 0 };
+  const scale = Math.min(1, m / 90);
+  return { x: (dvx / m) * scale, y: (dvy / m) * scale };
+}
+
+function flyTo(state, api, tx, ty, { arriveDist = 40, maxSeconds = 70, cruiseSpeed = 300, scanEvery = 0 } = {}) {
+  let elapsed = 0;
+  let sinceScan = 99;
+  while (elapsed < maxSeconds && state.mode === "playing") {
+    const dist = Math.hypot(tx - state.ship.x, ty - state.ship.y);
+    if (dist <= arriveDist && shipSpeed(state.ship) < 70) break;
+    if (scanEvery > 0 && sinceScan >= scanEvery) {
+      api.fireScan(state);
+      sinceScan = 0;
+    }
+    step(state, api, steerTo(state, tx, ty, cruiseSpeed));
+    elapsed += DT;
+    sinceScan += DT;
+  }
+  // Settle to a stop.
+  for (let i = 0; i < 240 && shipSpeed(state.ship) > 8 && state.mode === "playing"; i++) {
+    step(state, api, brakeVector(state.ship));
+  }
+}
+
+function scanAndSettle(state, api, seconds = 1.6) {
+  api.fireScan(state);
+  const steps = Math.round(seconds / DT);
+  for (let i = 0; i < steps; i++) step(state, api, brakeVector(state.ship));
+}
+
+// Fly to a body, identify it, and hold position until its survey completes.
+function surveyBody(state, api, body) {
+  const approach = { x: body.x - (body.radius + 95), y: body.y };
+  flyTo(state, api, approach.x, approach.y, { arriveDist: 26, scanEvery: 2.2 });
+  scanAndSettle(state, api, 1.4);
+  let guard = 0;
+  while (body.state !== "surveyed" && guard < 60 * 14 && state.mode === "playing") {
+    // Nudge back into survey range if drift carried us out.
+    const dist = distanceBetween(state.ship, body);
+    const vec = dist > CONFIG.surveyRange - 20
+      ? steerTo(state, approach.x, approach.y, 60)
+      : brakeVector(state.ship);
+    step(state, api, vec);
+    guard += 1;
+  }
+}
+
+function refuelIfNeeded(state, api, threshold = 42) {
+  if (state.ship.fuel > threshold && state.ship.hull > 45) return;
+  const near = nearestBody(state.world, state.ship, (b) => b.kind === "station" || b.kind === "home");
+  if (!near) return;
+  flyTo(state, api, near.body.x, near.body.y + near.body.radius + 26, { arriveDist: 30, scanEvery: 2.5 });
+  if (api.tryDock(state)) {
+    api.purchase(state, "refuel");
+    if (state.ship.hull < 60) api.purchase(state, "repair");
+    if (state.mode === "docked") api.undock(state);
+  }
+}
+
+function wonderByKind(state, kind) {
+  return state.world.bodies.find((b) => b.kind === "wonder" && b.wonderKind === kind);
+}
+
+function planetsNear(state, point, radius) {
+  return state.world.bodies
+    .filter((b) => b.kind === "planet" && distanceBetween(b, point) <= radius)
+    .sort((a, b) => distanceBetween(a, point) - distanceBetween(b, point));
+}
+
+function snapCamera(state) {
+  state.camera.x = state.ship.x;
+  state.camera.y = state.ship.y;
+}
+
+// --- Scenes --------------------------------------------------------------------
+
+// 1-cover: mid-expedition at the ringed giant — ship thrusting in the
+// centre, wonder + escort planets labelled, log already has discoveries.
+function stageCover(state, api) {
+  api.launch(state);
+  const giant = wonderByKind(state, "ringed");
+  // Survey two escort planets on the way in for a lived-in log.
+  const escorts = planetsNear(state, giant, 900);
+  refuelIfNeeded(state, api, 55);
+  if (escorts[0]) surveyBody(state, api, escorts[0]);
+  refuelIfNeeded(state, api, 45);
+  if (escorts[1]) surveyBody(state, api, escorts[1]);
+
+  // Identify the giant and any other nearby planets without surveying them.
+  flyTo(state, api, giant.x - 240, giant.y - 60, { arriveDist: 30, scanEvery: 2 });
+  scanAndSettle(state, api, 1.5);
+  for (const planet of planetsNear(state, giant, 700)) {
+    if (planet.state === "surveyed" || planet.state === "identified") continue;
+    flyTo(state, api, planet.x - 180, planet.y, { arriveDist: 40, scanEvery: 2 });
+    scanAndSettle(state, api, 1.2);
+  }
+
+  // Final pose: the centroid of the giant and its two escorts, so all three
+  // labelled worlds frame the ship; thrust toward the giant for the flame.
+  const frame = [giant, ...escorts.slice(0, 2)];
+  const px = frame.reduce((sum, b) => sum + b.x, 0) / frame.length;
+  const py = frame.reduce((sum, b) => sum + b.y, 0) / frame.length;
+  flyTo(state, api, px, py, { arriveDist: 22, cruiseSpeed: 170 });
+  scanAndSettle(state, api, 1.3);
+  const toward = steerTo(state, giant.x, giant.y, 120);
+  for (let i = 0; i < 20; i++) step(state, api, toward);
+  state.freshLogAt = state.time;
+  snapCamera(state);
+}
+
+// 2-survey: mid-survey of the ringed giant, scan ripple still expanding,
+// progress ring part-filled, fresh log entry highlighted.
+function stageSurvey(state, api) {
+  api.launch(state);
+  const giant = wonderByKind(state, "ringed");
+  const escorts = planetsNear(state, giant, 900);
+  if (escorts[0]) surveyBody(state, api, escorts[0]);
+  refuelIfNeeded(state, api, 40);
+
+  flyTo(state, api, giant.x - (giant.radius + 95), giant.y, { arriveDist: 24, scanEvery: 2 });
+  scanAndSettle(state, api, 1.4);
+  // Survey until the ring is a bit past half, then fire a scan so the
+  // ripple is caught mid-expansion in the same frame.
+  let guard = 0;
+  while (giant.surveyProgress < 0.42 && guard < 60 * 12 && state.mode === "playing") {
+    step(state, api, brakeVector(state.ship));
+    guard += 1;
+  }
+  api.fireScan(state);
+  for (let i = 0; i < 30; i++) step(state, api, brakeVector(state.ship));
+  state.freshLogAt = state.time;
+  snapCamera(state);
+}
+
+// 3-map: chart view — full sector, plotted route to the target wonder,
+// station markers, storm zones shaded.
+function stageMap(state, api) {
+  api.launch(state);
+  const giant = wonderByKind(state, "ringed");
+  const nearHome = nearestBody(state.world, state.ship, (b) => b.kind === "planet");
+  if (nearHome) surveyBody(state, api, nearHome.body);
+  // Fly out and identify the giant properly, so the chart can plot a route
+  // to a named target wonder...
+  flyTo(state, api, giant.x - 230, giant.y - 40, { arriveDist: 28, scanEvery: 2.2 });
+  scanAndSettle(state, api, 1.5);
+  refuelIfNeeded(state, api, 40);
+  // ...then fall back to a point midway home, offset sideways, so the
+  // plotted route crosses the chart diagonally. Nudge the pose until it is
+  // clear of every charted body (no accidental survey or dock prompt).
+  const len = Math.hypot(giant.x, giant.y) || 1;
+  let backX = giant.x * 0.46 + (-giant.y / len) * 330;
+  let backY = giant.y * 0.46 + (giant.x / len) * 330;
+  for (let i = 0; i < 8; i++) {
+    const near = nearestBody(state.world, { x: backX, y: backY }, (b) => b.state !== "hidden");
+    if (!near || near.distance > 340) break;
+    const d = Math.max(1, near.distance);
+    backX += ((backX - near.body.x) / d) * 180;
+    backY += ((backY - near.body.y) / d) * 180;
+  }
+  flyTo(state, api, backX, backY, { arriveDist: 26, scanEvery: 2.6 });
+  for (const b of state.world.bodies) b.surveyProgress = 0;
+  state.surveyTargetId = null;
+  state.hint = "";
+  state.hintWarn = false;
+  state.routeTargetId = giant.id;
+  state.camera.chart = true;
+  state.freshLogAt = state.time;
+}
+
+// 4-return: the victory settlement after a full expedition — all three
+// wonders surveyed, docked back at Home Port.
+function stageReturn(state, api) {
+  api.launch(state);
+  const order = ["ringed", "ark", "pulsar"];
+  for (const kind of order) {
+    const wonder = wonderByKind(state, kind);
+    refuelIfNeeded(state, api, 50);
+    surveyBody(state, api, wonder);
+    // Bank a couple of planet surveys for samples on the way out.
+    const escort = planetsNear(state, wonder, 800).find((p) => p.state !== "surveyed");
+    if (escort && state.sols > 40) surveyBody(state, api, escort);
+    refuelIfNeeded(state, api, 45);
+  }
+  // Home again.
+  refuelIfNeeded(state, api, 30);
+  const home = state.world.home;
+  flyTo(state, api, home.x, home.y + home.radius + 26, { arriveDist: 26, scanEvery: 3 });
+  api.tryDock(state);
+  if (state.mode !== "victory") {
+    // Fallback pose: nudge into dock range and try once more.
+    state.ship.x = home.x;
+    state.ship.y = home.y + home.radius + 26;
+    state.ship.vx = 0;
+    state.ship.vy = 0;
+    if (wondersSurveyed(state.world) >= CONFIG.wondersRequired) api.tryDock(state);
+  }
+  state.freshLogAt = state.time;
+  snapCamera(state);
+}
+
+export function stageShot(state, api, name) {
+  state.muted = true;
+  if (name === "survey") stageSurvey(state, api);
+  else if (name === "map") stageMap(state, api);
+  else if (name === "return") stageReturn(state, api);
+  else stageCover(state, api);
+}
