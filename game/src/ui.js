@@ -3,7 +3,8 @@
 // the title / dock / victory / game-over panels. Text is sized to stay
 // legible when a 1280x800 frame is shrunk to 768x480.
 import { CONFIG, FONT, UPGRADES, upgradeCost } from "./config.js";
-import { wondersSurveyed, surveyedBodies, expeditionScore } from "./world.js";
+import { wondersSurveyed, surveyedBodies, expeditionScore, activeBeacons } from "./world.js";
+import { touchButtons, joystickBase } from "./input.js";
 
 const PANEL_BG = "rgba(5,10,24,0.86)";
 const PANEL_EDGE = "rgba(125,211,252,0.35)";
@@ -124,6 +125,43 @@ export function drawHud(ctx, state, view) {
   drawMinimap(ctx, state, view);
   drawObjective(ctx, state, view);
   drawMessage(ctx, state, view);
+  if (state.touchUsed && state.mode === "playing") drawTouchControls(ctx, state, view);
+}
+
+// On-screen controls for touch play: a thrust joystick bottom-left and
+// SCAN / DOCK / CHART buttons. Only drawn after the first touch.
+function drawTouchControls(ctx, state, view) {
+  const base = joystickBase(view.w, view.h);
+  ctx.fillStyle = "rgba(5,10,24,0.55)";
+  ctx.beginPath();
+  ctx.arc(base.x, base.y, base.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(125,211,252,0.6)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const joy = state.joystick || { knobX: 0, knobY: 0 };
+  ctx.fillStyle = "rgba(125,211,252,0.85)";
+  ctx.beginPath();
+  ctx.arc(base.x + joy.knobX, base.y + joy.knobY, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#082f49";
+  ctx.font = `bold 11px ${FONT}`;
+  ctx.textAlign = "center";
+  ctx.fillText("THRUST", base.x + joy.knobX, base.y + joy.knobY + 4);
+
+  for (const btn of touchButtons(view.w, view.h)) {
+    ctx.fillStyle = "rgba(5,10,24,0.6)";
+    ctx.beginPath();
+    ctx.arc(btn.x, btn.y, btn.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = btn.id === "scan" ? "rgba(103,232,249,0.85)" : "rgba(125,211,252,0.6)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = "#e0f2fe";
+    ctx.font = `bold ${btn.id === "scan" ? 16 : 13}px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.fillText(btn.label, btn.x, btn.y + 5);
+  }
 }
 
 function drawLogPanel(ctx, state, view) {
@@ -223,6 +261,7 @@ function drawMinimap(ctx, state, view) {
     const by = cy + body.y * scale;
     if (body.kind === "home") ctx.fillStyle = "#fbbf24";
     else if (body.kind === "station") ctx.fillStyle = "#38bdf8";
+    else if (body.kind === "beacon") ctx.fillStyle = body.state === "rescued" ? "#4ade80" : body.state === "expired" ? "#64748b" : "#fb923c";
     else if (body.kind === "wonder") ctx.fillStyle = body.state === "surveyed" ? "#4ade80" : "#f0abfc";
     else if (body.state === "surveyed") ctx.fillStyle = "#4ade80";
     else if (body.state === "blip") ctx.fillStyle = "#67e8f9";
@@ -251,7 +290,10 @@ function drawObjective(ctx, state, view) {
   let text;
   if (state.hint) text = state.hint;
   else if (wonders >= CONFIG.wondersRequired) text = "All wonders surveyed — return to Home Port Meridian and dock (E).";
-  else text = `Objective: survey ${CONFIG.wondersRequired} wonders (${wonders} done), then return home. Space = scan · Tab = chart`;
+  else {
+    const beacons = activeBeacons(state.world).length;
+    text = `Objective: survey ${CONFIG.wondersRequired} wonders (${wonders} done)${beacons ? ` · 🆘 ${beacons} beacon${beacons === 1 ? "" : "s"} calling` : ""}, then return home. Space = scan · Tab = chart`;
+  }
   ctx.font = `bold 16px ${FONT}`;
   const w = Math.min(ctx.measureText(text).width + 28, view.w - 360);
   panel(ctx, 16, 74, w, 34, 8);
@@ -313,8 +355,8 @@ function drawTitle(ctx, state, view) {
   ctx.fillRect(0, 0, view.w - 332, view.h);
   const w = 640;
   const x = (view.w - 332 - w) / 2;
-  const y = 120;
-  panel(ctx, x, y, w, 470, 16);
+  const y = 92;
+  panel(ctx, x, y, w, 545, 16);
   ctx.textAlign = "center";
   ctx.font = `bold 46px ${FONT}`;
   ctx.fillStyle = "#f8fafc";
@@ -328,22 +370,46 @@ function drawTitle(ctx, state, view) {
     "WASD / Arrows — thrust (release to drift) · X — brake",
     "Space or Click — fire a scan pulse to reveal hidden worlds",
     "Fly close to identify a contact, then hold still to survey it",
+    "🆘 Rescue distress beacons before their life support ends",
     "Dock at stations (E) to refuel, repair, and buy upgrades",
     "Beware purple storm zones — they chew through your hull",
     "Tab / M — star chart with a plotted route to the next wonder",
   ];
-  ctx.font = `18px ${FONT}`;
+  ctx.font = `17.5px ${FONT}`;
   ctx.fillStyle = "#e2e8f0";
-  lines.forEach((line, i) => ctx.fillText(line, x + w / 2, y + 204 + i * 32));
+  lines.forEach((line, i) => ctx.fillText(line, x + w / 2, y + 196 + i * 29));
 
-  ctx.font = `bold 17px ${FONT}`;
-  ctx.fillStyle = "#fde68a";
-  ctx.fillText(`You have ${CONFIG.startingSols} sols. Survey ${CONFIG.wondersRequired} wonders and dock at Home Port.`, x + w / 2, y + 412);
+  // Charter choice: Standard's roomy clock, or Expert's tight one with a
+  // score multiplier for beating it.
+  const diffs = [CONFIG.difficulties.standard, CONFIG.difficulties.expert];
+  diffs.forEach((diff, i) => {
+    const bw = 250;
+    const bx = x + w / 2 + (i === 0 ? -bw - 10 : 10);
+    const by = y + 408;
+    const selected = state.difficulty.id === diff.id;
+    ctx.fillStyle = selected ? "rgba(74,222,128,0.18)" : "rgba(56,189,248,0.08)";
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, 46, 9);
+    ctx.fill();
+    ctx.strokeStyle = selected ? "#4ade80" : "rgba(125,211,252,0.45)";
+    ctx.lineWidth = selected ? 2.2 : 1.2;
+    ctx.stroke();
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillStyle = selected ? "#bbf7d0" : "#e0f2fe";
+    const bonus = diff.scoreMultiplier > 1 ? ` · ×${diff.scoreMultiplier} score` : "";
+    ctx.fillText(`${i + 1} · ${diff.name} — ${diff.sols} sols${bonus}`, bx + bw / 2, by + 29);
+  });
+
+  if (state.best) {
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillStyle = "#fcd34d";
+    ctx.fillText(`Best expedition: ${state.best.score} pts · Rating ${state.best.rating} (${state.best.difficulty})`, x + w / 2, y + 478);
+  }
   const blink = Math.sin(state.time * 3.2) > -0.25;
   if (blink) {
-    ctx.font = `bold 26px ${FONT}`;
+    ctx.font = `bold 24px ${FONT}`;
     ctx.fillStyle = "#4ade80";
-    ctx.fillText("Press Enter to launch", x + w / 2, y + 450);
+    ctx.fillText("Press Enter to launch", x + w / 2, y + 512);
   }
 }
 
@@ -446,13 +512,14 @@ function drawVictory(ctx, state, view) {
     ctx.fillText(`★ ${wonder.name}`, x + 56, y + 158 + i * 27);
   });
 
-  const rowsY = y + 262;
+  const rowsY = y + 256;
   statRow(ctx, x + 40, rowsY, "Bodies surveyed", `${surveyedBodies(state.world).length}`, "#e0f2fe");
-  statRow(ctx, x + 40, rowsY + 36, "Samples collected", `⬢ ${state.samples}`, "#6ee7b7");
-  statRow(ctx, x + 40, rowsY + 72, "Starcoins banked", `◉ ${state.coins}`, "#fcd34d");
-  statRow(ctx, x + 40, rowsY + 108, "Sols used", `${CONFIG.startingSols - Math.max(0, state.sols)} of ${CONFIG.startingSols}`, "#fde68a");
-  statRow(ctx, x + 40, rowsY + 144, "Hull remaining", `${Math.ceil(state.ship.hull)}`, "#93c5fd");
-  statRow(ctx, x + 40, rowsY + 180, "Expedition score", `${expeditionScore(state)}`, "#f0abfc");
+  statRow(ctx, x + 40, rowsY + 34, "Crews rescued", `🆘 ${state.rescues} of ${CONFIG.beaconCount}`, "#fdba74");
+  statRow(ctx, x + 40, rowsY + 68, "Samples collected", `⬢ ${state.samples}`, "#6ee7b7");
+  statRow(ctx, x + 40, rowsY + 102, "Starcoins banked", `◉ ${state.coins}`, "#fcd34d");
+  statRow(ctx, x + 40, rowsY + 136, "Sols used", `${state.difficulty.sols - Math.max(0, state.sols)} of ${state.difficulty.sols} (${state.difficulty.name})`, "#fde68a");
+  statRow(ctx, x + 40, rowsY + 170, "Hull remaining", `${Math.ceil(state.ship.hull)}`, "#93c5fd");
+  statRow(ctx, x + 40, rowsY + 204, "Expedition score", `${expeditionScore(state)}${state.newBest ? " · NEW BEST!" : ""}`, "#f0abfc");
 
   ctx.textAlign = "center";
   ctx.font = `bold 23px ${FONT}`;
@@ -478,9 +545,10 @@ function drawGameOver(ctx, state, view) {
   });
   const rowsY = y + 200;
   statRow(ctx, x + 40, rowsY, "Wonders surveyed", `${wondersSurveyed(state.world)} / ${CONFIG.wondersRequired}`, "#f0abfc");
-  statRow(ctx, x + 40, rowsY + 38, "Bodies surveyed", `${surveyedBodies(state.world).length}`, "#e0f2fe");
-  statRow(ctx, x + 40, rowsY + 76, "Samples collected", `⬢ ${state.samples}`, "#6ee7b7");
-  statRow(ctx, x + 40, rowsY + 114, "Starcoins held", `◉ ${state.coins}`, "#fcd34d");
+  statRow(ctx, x + 40, rowsY + 38, "Crews rescued", `🆘 ${state.rescues} of ${CONFIG.beaconCount}`, "#fdba74");
+  statRow(ctx, x + 40, rowsY + 76, "Bodies surveyed", `${surveyedBodies(state.world).length}`, "#e0f2fe");
+  statRow(ctx, x + 40, rowsY + 114, "Samples collected", `⬢ ${state.samples}`, "#6ee7b7");
+  statRow(ctx, x + 40, rowsY + 152, "Starcoins held", `◉ ${state.coins}`, "#fcd34d");
   ctx.font = `bold 23px ${FONT}`;
   ctx.fillStyle = "#4ade80";
   ctx.textAlign = "center";

@@ -1,6 +1,24 @@
-// Keyboard and pointer input. Held movement keys produce a thrust vector;
-// one-shot presses (scan, dock, chart, confirm, restart, station keys) are
-// queued as action flags and taken once by the game loop.
+// Keyboard, pointer, and touch input. Held movement keys (or a dragged
+// virtual joystick) produce a thrust vector; one-shot presses (scan, dock,
+// chart, confirm, restart, station keys) are queued as action flags and
+// taken once by the game loop. The touch controls only appear after the
+// first touch, so keyboard-and-mouse play (and staged screenshots) stay
+// clean.
+
+// Touch layout, shared with ui.js so the drawn buttons are the hit areas.
+// Coordinates are computed from the canvas size at draw/hit time.
+export function touchButtons(viewW, viewH) {
+  const right = viewW - 332 - 24; // keep clear of the discovery-log panel
+  return [
+    { id: "scan", label: "SCAN", x: right - 56, y: viewH - 92, r: 52, action: ACTION_SCAN },
+    { id: "dock", label: "DOCK", x: right - 172, y: viewH - 66, r: 38, action: ACTION_DOCK },
+    { id: "chart", label: "CHART", x: right - 172, y: viewH - 156, r: 38, action: ACTION_CHART },
+  ];
+}
+
+export function joystickBase(viewW, viewH) {
+  return { x: 118, y: viewH - 118, r: 62 };
+}
 
 export const ACTION_SCAN = 1;
 export const ACTION_DOCK = 2;
@@ -20,6 +38,10 @@ export function createInput(canvas) {
   let actions = 0;
   let digitPresses = [];
   let clicks = [];
+  let touchSeen = false;
+  let joyPointerId = null;
+  let joyVector = { x: 0, y: 0 };
+  let joyKnob = { x: 0, y: 0 };
 
   window.addEventListener("keydown", (event) => {
     let handled = true;
@@ -52,18 +74,70 @@ export function createInput(canvas) {
   });
 
   canvas.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "touch") {
+      touchSeen = true;
+      const base = joystickBase(canvas.width, canvas.height);
+      const nearJoy = Math.hypot(event.clientX - base.x, event.clientY - base.y) <= base.r + 36;
+      if (nearJoy && joyPointerId === null) {
+        joyPointerId = event.pointerId;
+        updateJoystick(event);
+        event.preventDefault();
+        return;
+      }
+      for (const btn of touchButtons(canvas.width, canvas.height)) {
+        if (Math.hypot(event.clientX - btn.x, event.clientY - btn.y) <= btn.r) {
+          actions |= btn.action;
+          event.preventDefault();
+          return;
+        }
+      }
+      clicks.push({ x: event.clientX, y: event.clientY });
+      return;
+    }
     clicks.push({ x: event.clientX, y: event.clientY });
     actions |= ACTION_SCAN;
   });
 
+  function updateJoystick(event) {
+    const base = joystickBase(canvas.width, canvas.height);
+    let dx = event.clientX - base.x;
+    let dy = event.clientY - base.y;
+    const m = Math.hypot(dx, dy);
+    const max = base.r;
+    if (m > max) { dx = (dx / m) * max; dy = (dy / m) * max; }
+    joyKnob = { x: dx, y: dy };
+    const dead = 8;
+    joyVector = m <= dead ? { x: 0, y: 0 } : { x: dx / max, y: dy / max };
+  }
+
+  canvas.addEventListener("pointermove", (event) => {
+    if (event.pointerId === joyPointerId) updateJoystick(event);
+  });
+
+  function endJoystick(event) {
+    if (event.pointerId === joyPointerId) {
+      joyPointerId = null;
+      joyVector = { x: 0, y: 0 };
+      joyKnob = { x: 0, y: 0 };
+    }
+  }
+  canvas.addEventListener("pointerup", endJoystick);
+  canvas.addEventListener("pointercancel", endJoystick);
+
   return {
-    // Current thrust direction from held keys, normalised to magnitude <= 1.
+    // Current thrust direction from held keys or the touch joystick,
+    // normalised to magnitude <= 1. Keys win while any are held.
     thrustVector() {
       let x = (held.right ? 1 : 0) - (held.left ? 1 : 0);
       let y = (held.down ? 1 : 0) - (held.up ? 1 : 0);
+      if (x === 0 && y === 0) return { ...joyVector };
       const m = Math.hypot(x, y);
       if (m > 1) { x /= m; y /= m; }
       return { x, y };
+    },
+    touchUsed() { return touchSeen; },
+    joystickState() {
+      return { active: joyPointerId !== null, knobX: joyKnob.x, knobY: joyKnob.y };
     },
     braking() { return held.brake; },
     takeActions() {

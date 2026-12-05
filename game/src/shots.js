@@ -88,6 +88,30 @@ function wonderByKind(state, kind) {
   return state.world.bodies.find((b) => b.kind === "wonder" && b.wonderKind === kind);
 }
 
+// Fly close enough to identify a distress beacon (scan first so it blips).
+function identifyBeacon(state, api, beacon) {
+  flyTo(state, api, beacon.x - 150, beacon.y, { arriveDist: 30, scanEvery: 2 });
+  scanAndSettle(state, api, 1.3);
+}
+
+// Hold station beside an identified beacon until its crew is aboard.
+function rescueBeacon(state, api, beacon) {
+  identifyBeacon(state, api, beacon);
+  let guard = 0;
+  while (beacon.state !== "rescued" && beacon.state !== "expired" && guard < 60 * 12 && state.mode === "playing") {
+    const dist = distanceBetween(state.ship, beacon);
+    const vec = dist > CONFIG.beaconRescueRange - 25
+      ? steerTo(state, beacon.x - 60, beacon.y, 60)
+      : brakeVector(state.ship);
+    step(state, api, vec);
+    guard += 1;
+  }
+}
+
+function nearestBeacon(state, point) {
+  return nearestBody(state.world, point, (b) => b.kind === "beacon" && b.state !== "rescued" && b.state !== "expired");
+}
+
 function planetsNear(state, point, radius) {
   return state.world.bodies
     .filter((b) => b.kind === "planet" && distanceBetween(b, point) <= radius)
@@ -102,16 +126,24 @@ function snapCamera(state) {
 // --- Scenes --------------------------------------------------------------------
 
 // 1-cover: mid-expedition at the ringed giant — ship thrusting in the
-// centre, wonder + escort planets labelled, log already has discoveries.
+// centre with its exhaust trail lit, wonder + escort planets labelled, a
+// rescued crew in the log, and a second beacon calling off-frame.
 function stageCover(state, api) {
   api.launch(state);
   const giant = wonderByKind(state, "ringed");
+  // Answer the nearest distress call on the way out: the rescue lands in
+  // the log and the starcoins fund the deep-sector run.
+  const firstBeacon = nearestBeacon(state, state.ship);
+  if (firstBeacon) rescueBeacon(state, api, firstBeacon.body);
+  refuelIfNeeded(state, api, 50);
   // Survey two escort planets on the way in for a lived-in log.
   const escorts = planetsNear(state, giant, 900);
-  refuelIfNeeded(state, api, 55);
   if (escorts[0]) surveyBody(state, api, escorts[0]);
   refuelIfNeeded(state, api, 45);
   if (escorts[1]) surveyBody(state, api, escorts[1]);
+  // Identify another beacon near the giant so its SOS edge marker shows.
+  const nearBeacon = nearestBeacon(state, giant);
+  if (nearBeacon && nearBeacon.distance < 1400) identifyBeacon(state, api, nearBeacon.body);
 
   // Identify the giant and any other nearby planets without surveying them.
   flyTo(state, api, giant.x - 240, giant.y - 60, { arriveDist: 30, scanEvery: 2 });
@@ -130,31 +162,38 @@ function stageCover(state, api) {
   flyTo(state, api, px, py, { arriveDist: 22, cruiseSpeed: 170 });
   scanAndSettle(state, api, 1.3);
   const toward = steerTo(state, giant.x, giant.y, 120);
-  for (let i = 0; i < 20; i++) step(state, api, toward);
+  for (let i = 0; i < 38; i++) step(state, api, toward);
   state.freshLogAt = state.time;
   snapCamera(state);
 }
 
-// 2-survey: mid-survey of the ringed giant, scan ripple still expanding,
-// progress ring part-filled, fresh log entry highlighted.
+// 2-survey: mid-survey of the Vigil Pulsar inside a beam window — twin
+// beams sweeping, progress ring part-filled, "BEAM WINDOW" locked on, a
+// scan ripple still expanding, fresh log entry highlighted.
 function stageSurvey(state, api) {
   api.launch(state);
-  const giant = wonderByKind(state, "ringed");
-  const escorts = planetsNear(state, giant, 900);
+  const pulsar = wonderByKind(state, "pulsar");
+  const escorts = planetsNear(state, pulsar, 900);
   if (escorts[0]) surveyBody(state, api, escorts[0]);
   refuelIfNeeded(state, api, 40);
 
-  flyTo(state, api, giant.x - (giant.radius + 95), giant.y, { arriveDist: 24, scanEvery: 2 });
+  flyTo(state, api, pulsar.x - (pulsar.radius + 110), pulsar.y, { arriveDist: 24, scanEvery: 2 });
   scanAndSettle(state, api, 1.4);
-  // Survey until the ring is a bit past half, then fire a scan so the
-  // ripple is caught mid-expansion in the same frame.
+  // Survey in rhythm with the beam until the ring is past half, then hold
+  // for the next beam window so the frame catches the lock-on indicator,
+  // and fire a scan so its ripple is mid-expansion in the same frame.
   let guard = 0;
-  while (giant.surveyProgress < 0.42 && guard < 60 * 12 && state.mode === "playing") {
+  while (pulsar.surveyProgress < 0.38 && guard < 60 * 16 && state.mode === "playing") {
+    step(state, api, brakeVector(state.ship));
+    guard += 1;
+  }
+  guard = 0;
+  while ((state.time % CONFIG.pulsarBeamPeriodSeconds) > 0.2 && guard < 60 * 4 && state.mode === "playing") {
     step(state, api, brakeVector(state.ship));
     guard += 1;
   }
   api.fireScan(state);
-  for (let i = 0; i < 30; i++) step(state, api, brakeVector(state.ship));
+  for (let i = 0; i < 14; i++) step(state, api, brakeVector(state.ship));
   state.freshLogAt = state.time;
   snapCamera(state);
 }
@@ -170,6 +209,9 @@ function stageMap(state, api) {
   // to a named target wonder...
   flyTo(state, api, giant.x - 230, giant.y - 40, { arriveDist: 28, scanEvery: 2.2 });
   scanAndSettle(state, api, 1.5);
+  // Chart a distress beacon too, so the star chart carries its SOS label.
+  const beacon = nearestBeacon(state, state.ship);
+  if (beacon) identifyBeacon(state, api, beacon.body);
   refuelIfNeeded(state, api, 40);
   // ...then fall back to a point midway home, offset sideways, so the
   // plotted route crosses the chart diagonally. Nudge the pose until it is
@@ -208,6 +250,10 @@ function stageReturn(state, api) {
     if (escort && state.sols > 40) surveyBody(state, api, escort);
     refuelIfNeeded(state, api, 45);
   }
+  // Answer one distress call on the way home so the settlement can show
+  // a rescue beside the wonders.
+  const beacon = nearestBeacon(state, state.ship);
+  if (beacon && state.sols > 18) rescueBeacon(state, api, beacon.body);
   // Home again.
   refuelIfNeeded(state, api, 30);
   const home = state.world.home;

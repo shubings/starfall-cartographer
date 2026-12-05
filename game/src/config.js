@@ -8,6 +8,13 @@ export const CONFIG = {
   startingSols: 90,
   solSeconds: 2.5,
 
+  // Expedition difficulty, chosen on the title screen (keys 1 / 2).
+  // Expert trades a tighter clock for a score multiplier at settlement.
+  difficulties: {
+    standard: { id: "standard", name: "Standard", sols: 90, scoreMultiplier: 1 },
+    expert: { id: "expert", name: "Expert", sols: 60, scoreMultiplier: 1.25 },
+  },
+
   shipThrust: 210,
   shipMaxSpeed: 340,
   shipDrag: 0.12,
@@ -31,6 +38,25 @@ export const CONFIG = {
   repairAmount: 40,
 
   stormHullDrainPerSecond: 5,
+
+  // Distress beacons: stranded crews broadcasting for rescue. Reach one,
+  // hold station beside it, and the rescue pays out — but each beacon's
+  // life support runs out after beaconLifetimeSols, so dawdling loses it.
+  beaconCount: 3,
+  beaconLifetimeSols: 34,
+  beaconRescueRange: 140,
+  beaconRescueMaxSpeed: 65,
+  beaconRescueSeconds: 2.2,
+  beaconRewardCoins: [55, 85],
+  beaconRewardSamples: [3, 6],
+  beaconScoreEach: 60,
+
+  // The Vigil Pulsar can only be surveyed in rhythm with its beam sweep:
+  // progress races during a beam window and crawls between passes.
+  pulsarBeamPeriodSeconds: 2.2,
+  pulsarBeamWindowSeconds: 0.95,
+  pulsarBeamBoost: 1.9,
+  pulsarBeamLull: 0.3,
 
   wondersRequired: 3,
 

@@ -6,7 +6,8 @@ import { CONFIG, ratingForScore } from "./config.js";
 import {
   createWorld, bodiesInScanRange, completeSurvey, wondersSurveyed,
   nearestBody, nearestUnsurveyedWonder, insideStorm, distanceBetween,
-  applyStationPurchase, expeditionScore,
+  applyStationPurchase, expeditionScore, activeBeacons, completeRescue,
+  pulsarBeamAligned,
 } from "./world.js";
 import { createShip, updateShip, shipSpeed, brakeVector } from "./ship.js";
 import { createInput, ACTION_SCAN, ACTION_DOCK, ACTION_CHART, ACTION_CONFIRM, ACTION_RESTART, ACTION_CANCEL } from "./input.js";
@@ -20,21 +21,52 @@ const shotName = params.get("shot");
 const seedParam = Number.parseInt(params.get("seed") ?? "", 10);
 const baseSeed = Number.isInteger(seedParam) ? seedParam : 7;
 
-export function newExpedition(seed) {
+// Best expedition on record, kept between visits (guarded: storage may be
+// unavailable in some embeds, and the game must never depend on it).
+export function loadBestExpedition() {
+  try {
+    const raw = window.localStorage.getItem("starfall-cartographer-best");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.score === "number" && typeof parsed.rating === "string") return parsed;
+  } catch { /* storage unavailable — play on without a record */ }
+  return null;
+}
+
+function saveBestExpedition(state) {
+  const score = expeditionScore(state);
+  const previous = loadBestExpedition();
+  state.newBest = !previous || score > previous.score;
+  if (!state.newBest) return;
+  try {
+    window.localStorage.setItem("starfall-cartographer-best", JSON.stringify({
+      score, rating: state.rating, difficulty: state.difficulty.id,
+    }));
+  } catch { /* storage unavailable — the medallion still shows */ }
+}
+
+export function newExpedition(seed, difficultyId = "standard") {
   const world = createWorld(seed);
+  const difficulty = CONFIG.difficulties[difficultyId] || CONFIG.difficulties.standard;
   return {
     mode: "title",
     seed,
+    difficulty,
     world,
     ship: createShip(),
     camera: { x: 0, y: 60, chart: false },
     ripples: [],
+    particles: [],
+    particleCounter: 0,
     scanCooldown: 0,
     log: [],
-    sols: CONFIG.startingSols,
+    sols: difficulty.sols,
     solTimer: 0,
     coins: 25,
     samples: 0,
+    rescues: 0,
+    newBest: false,
+    best: loadBestExpedition(),
     time: 0,
     message: "",
     messageUntil: -1,
@@ -53,6 +85,8 @@ export function newExpedition(seed) {
     overReason: "",
     rating: "",
     muted: true, // unmuted on the first real input gesture
+    touchUsed: false,
+    joystick: { active: false, knobX: 0, knobY: 0 },
     view: null,
   };
 }
@@ -62,7 +96,7 @@ function sound(state, fn) {
 }
 
 export function addLog(state, text, detail = "", kind = "find") {
-  const entry = { sol: CONFIG.startingSols - state.sols + 1, text, detail, kind };
+  const entry = { sol: state.difficulty.sols - state.sols + 1, text, detail, kind };
   state.log.push(entry);
   state.freshLogSol = entry.sol;
   state.freshLogText = entry.text;
@@ -77,8 +111,9 @@ function showMessage(state, text, seconds = 3.2) {
 
 export function launch(state) {
   state.mode = "playing";
-  addLog(state, "Expedition launched from Home Port Meridian", "Chart 3 wonders and return", "info");
-  showMessage(state, "Survey 3 wonders, then return home!");
+  addLog(state, "Expedition launched from Home Port Meridian", `${state.difficulty.name} charter · ${state.difficulty.sols} sols`, "info");
+  addLog(state, "Distress beacons are broadcasting", "Rescue stranded crews for starcoins", "find");
+  showMessage(state, "Survey 3 wonders, rescue who you can, then return home!");
 }
 
 export function fireScan(state) {
@@ -117,20 +152,26 @@ function updateIdentify(state) {
     if (distanceBetween(state.ship, body) <= CONFIG.identifyRange) {
       body.state = "identified";
       const isWonder = body.kind === "wonder";
-      addLog(
-        state,
-        isWonder ? `Wonder identified: ${body.name}` : `Identified ${body.name}`,
-        body.label,
-        isWonder ? "wonder" : "find"
-      );
-      if (isWonder) showMessage(state, `★ Wonder found: ${body.name} — hold still nearby to survey it`, 4);
+      if (body.kind === "beacon") {
+        const solsLeft = Math.max(0, (CONFIG.startingSols - body.deadlineSol) - (state.difficulty.sols - state.sols));
+        addLog(state, `Distress beacon located: ${body.name}`, `Crew aboard · life support ~${solsLeft} sols`, "find");
+        showMessage(state, `🆘 ${body.name} is calling for rescue — hold station beside it`, 4);
+      } else {
+        addLog(
+          state,
+          isWonder ? `Wonder identified: ${body.name}` : `Identified ${body.name}`,
+          body.label,
+          isWonder ? "wonder" : "find"
+        );
+        if (isWonder) showMessage(state, `★ Wonder found: ${body.name} — hold still nearby to survey it`, 4);
+      }
       sound(state, () => sfx.identified());
     }
   }
 }
 
 function updateSurvey(state, dt) {
-  const near = nearestBody(state.world, state.ship, (b) => b.state === "identified" && b.kind !== "station" && b.kind !== "home");
+  const near = nearestBody(state.world, state.ship, (b) => b.state === "identified" && b.kind !== "station" && b.kind !== "home" && b.kind !== "beacon");
   state.surveyTargetId = null;
   if (!near || near.distance > CONFIG.surveyRange + near.body.radius * 0.4) {
     for (const b of state.world.bodies) {
@@ -142,13 +183,23 @@ function updateSurvey(state, dt) {
   state.surveyTargetId = body.id;
   const speed = shipSpeed(state.ship);
   if (speed <= CONFIG.surveyMaxSpeed) {
-    body.surveyProgress += dt / CONFIG.surveySeconds;
+    // The pulsar only yields to a survey flown in rhythm with its beam:
+    // progress races inside a beam window and crawls between passes.
+    let rate = 1;
+    if (body.wonderKind === "pulsar") {
+      rate = pulsarBeamAligned(state.time) ? CONFIG.pulsarBeamBoost : CONFIG.pulsarBeamLull;
+    }
+    body.surveyProgress += (dt / CONFIG.surveySeconds) * rate;
     const mark = Math.floor(body.surveyProgress * 4);
     if (mark > state.surveyTickMark) {
       state.surveyTickMark = mark;
       sound(state, () => sfx.surveyTick(body.surveyProgress));
     }
-    state.hint = `Surveying ${body.name}… hold position (X to brake)`;
+    state.hint = body.wonderKind === "pulsar"
+      ? (pulsarBeamAligned(state.time)
+        ? "Beam window — the survey array is locked on!"
+        : "Between beam passes — hold position for the next window")
+      : `Surveying ${body.name}… hold position (X to brake)`;
     state.hintWarn = false;
     if (body.surveyProgress >= 1) {
       state.surveyTickMark = 0;
@@ -179,6 +230,76 @@ function updateSurvey(state, dt) {
     state.hint = `Too fast to survey ${body.name} — brake with X and hold still`;
     state.hintWarn = true;
   }
+}
+
+// Rescue work: hold station beside an identified beacon to take its crew
+// aboard. Life support is finite — a beacon whose deadline passes goes
+// silent for good, and the log records the loss.
+function updateBeacons(state, dt) {
+  for (const body of state.world.bodies) {
+    if (body.kind !== "beacon" || body.state === "rescued" || body.state === "expired") continue;
+    const solsElapsed = state.difficulty.sols - state.sols;
+    const lifetimeSols = CONFIG.startingSols - body.deadlineSol;
+    if (solsElapsed >= lifetimeSols) {
+      body.state = "expired";
+      addLog(state, `${body.name} went silent`, "Life support ended before rescue arrived", "find");
+      showMessage(state, `${body.name}'s beacon went silent…`, 4);
+      sound(state, () => sfx.alarm());
+      continue;
+    }
+    if (body.state !== "identified") continue;
+    const dist = distanceBetween(state.ship, body);
+    if (dist <= CONFIG.beaconRescueRange && shipSpeed(state.ship) <= CONFIG.beaconRescueMaxSpeed) {
+      body.rescueProgress += dt / CONFIG.beaconRescueSeconds;
+      state.hint = `Rescuing ${body.name}… hold station (${Math.round(body.rescueProgress * 100)}%)`;
+      state.hintWarn = false;
+      if (body.rescueProgress >= 1) {
+        const reward = completeRescue(body);
+        state.rescues += 1;
+        state.samples += reward.samples;
+        state.coins += reward.coins;
+        addLog(state, `Crew rescued: ${body.name}`, `+${reward.samples} samples · +${reward.coins} starcoins`, "wonder");
+        showMessage(state, `🆘 ${body.name} crew safe aboard! +${reward.coins} starcoins`, 4);
+        sound(state, () => sfx.wonderDone());
+      }
+    } else if (dist <= CONFIG.beaconRescueRange) {
+      state.hint = `Too fast to rescue ${body.name} — brake with X and hold station`;
+      state.hintWarn = true;
+    }
+  }
+}
+
+// Engine trail: short-lived exhaust particles shed while thrusting. The
+// spread comes from a per-particle counter, not Math.random, so staged
+// screenshot scenes stay deterministic.
+function updateParticles(state, dt) {
+  const ship = state.ship;
+  if (ship.thrusting && state.mode === "playing") {
+    const backX = ship.x - Math.cos(ship.angle) * 24;
+    const backY = ship.y - Math.sin(ship.angle) * 24;
+    for (let i = 0; i < 2; i++) {
+      state.particleCounter += 1;
+      const n = state.particleCounter;
+      const spread = Math.sin(n * 12.9898) * 0.5 + Math.cos(n * 78.233) * 0.5;
+      const speed = 60 + (Math.sin(n * 3.7) * 0.5 + 0.5) * 90;
+      state.particles.push({
+        x: backX, y: backY,
+        vx: ship.vx - Math.cos(ship.angle + spread * 0.35) * speed,
+        vy: ship.vy - Math.sin(ship.angle + spread * 0.35) * speed,
+        life: 0, maxLife: 0.6 + (Math.sin(n * 5.3) * 0.5 + 0.5) * 0.55,
+        size: 2.8 + (Math.cos(n * 9.1) * 0.5 + 0.5) * 3.2,
+      });
+    }
+  }
+  for (const p of state.particles) {
+    p.life += dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 0.96;
+    p.vy *= 0.96;
+  }
+  state.particles = state.particles.filter((p) => p.life < p.maxLife);
+  if (state.particles.length > 220) state.particles.splice(0, state.particles.length - 220);
 }
 
 function updateRouteTarget(state) {
@@ -215,6 +336,8 @@ export function stepPlaying(state, dt, thrustVec) {
   updateRipples(state, dt);
   updateIdentify(state);
   updateSurvey(state, dt);
+  updateBeacons(state, dt);
+  updateParticles(state, dt);
   updateRouteTarget(state);
 
   // Storm damage.
@@ -295,7 +418,8 @@ export function tryDock(state) {
   if (port.kind === "home" && wondersSurveyed(state.world) >= CONFIG.wondersRequired) {
     state.mode = "victory";
     state.rating = ratingForScore(expeditionScore(state));
-    addLog(state, "Expedition complete — docked at Home Port", `Rating ${state.rating}`, "wonder");
+    saveBestExpedition(state);
+    addLog(state, "Expedition complete — docked at Home Port", `Rating ${state.rating}${state.newBest ? " · new best!" : ""}`, "wonder");
     sound(state, () => sfx.win());
     return true;
   }
@@ -350,7 +474,7 @@ function announce(text) {
 
 function restart() {
   restartCount += 1;
-  state = newExpedition(baseSeed + restartCount * 7919);
+  state = newExpedition(baseSeed + restartCount * 7919, state.difficulty.id);
   state.muted = false;
   launch(state);
   announce("New expedition launched.");
@@ -376,12 +500,25 @@ function frame(now, last) {
   const actions = input.takeActions();
   const digits = input.takeDigits();
   const clicks = input.takeClicks();
+  state.touchUsed = input.touchUsed();
+  state.joystick = input.joystickState();
   if (actions || digits.length || clicks.length) state.muted = false;
 
   if (state.mode === "title") {
     state.time += dt;
     state.camera.x += (0 - state.camera.x) * 0.05;
     state.camera.y += (40 - state.camera.y) * 0.05;
+    // Charter choice: 1 = Standard, 2 = Expert. Re-chart the same sector
+    // under the new clock so the title readouts stay honest.
+    for (const d of digits) {
+      const pick = d === 1 ? "standard" : d === 2 ? "expert" : null;
+      if (pick && pick !== state.difficulty.id) {
+        const keepMuted = state.muted;
+        state = newExpedition(baseSeed + restartCount * 7919, pick);
+        state.muted = keepMuted;
+        announce(`${state.difficulty.name} charter selected: ${state.difficulty.sols} sols.`);
+      }
+    }
     if (actions & (ACTION_CONFIRM | ACTION_SCAN)) {
       launch(state);
       announce("Expedition launched. Press Space to scan.");

@@ -34,8 +34,10 @@ function makeBody(fields) {
     planet: null,            // palette entry for planets
     ringed: false,
     seed: 0,                 // per-body visual seed (bands, clouds)
-    state: "hidden",         // hidden | blip | identified | surveyed
+    state: "hidden",         // hidden | blip | identified | surveyed | rescued | expired
     surveyProgress: 0,
+    rescueProgress: 0,
+    deadlineSol: -1,         // beacons only: sols-left value at which life support ends
     samples: 0,
     coins: 0,
     ...fields,
@@ -172,6 +174,27 @@ export function createWorld(seed) {
     }));
   }
 
+  // Distress beacons: stranded crews in the mid-to-deep sector. Each one
+  // broadcasts until its life support gives out (deadlineSol counts the
+  // expedition clock down), so a rescue is a race against the sols.
+  const beaconCrews = ["SSV Larkspur", "Ore Hauler Brine", "Survey Pod Kite", "Tender Mothwing"];
+  for (let i = 0; i < CONFIG.beaconCount; i++) {
+    let pos = null;
+    for (let attempt = 0; attempt < 80 && !pos; attempt++) {
+      const candidate = placeAt(rng, rng.angle(), rng.range(700, 1750), 0.05);
+      if (farEnough(candidate, bodies, 300)) pos = candidate;
+    }
+    if (!pos) continue;
+    bodies.push(makeBody({
+      kind: "beacon", name: beaconCrews[i % beaconCrews.length], label: "Distress Beacon — rescue the crew",
+      x: pos.x, y: pos.y, radius: 20,
+      seed: rng.int(1, 1e9),
+      samples: rng.int(CONFIG.beaconRewardSamples[0], CONFIG.beaconRewardSamples[1]),
+      coins: rng.int(CONFIG.beaconRewardCoins[0], CONFIG.beaconRewardCoins[1]),
+      deadlineSol: CONFIG.startingSols - CONFIG.beaconLifetimeSols - i * 6,
+    }));
+  }
+
   // Storm zones guard the deep sector: shaded regions that drain hull.
   const storms = [];
   for (let i = 0; i < 3; i++) {
@@ -296,13 +319,34 @@ export function applyStationPurchase(state, actionId) {
   return `${upgrade.name} fitted (level ${level + 1}).`;
 }
 
-// Final expedition score for the settlement rating.
+// True while the Vigil Pulsar's beam sweep is in its survey window: the
+// survey array can only lock on in rhythm with the pulses.
+export function pulsarBeamAligned(time) {
+  return (time % CONFIG.pulsarBeamPeriodSeconds) < CONFIG.pulsarBeamWindowSeconds;
+}
+
+// Beacons still broadcasting and not yet rescued.
+export function activeBeacons(world) {
+  return world.bodies.filter((b) => b.kind === "beacon" && b.state !== "rescued" && b.state !== "expired");
+}
+
+// Complete a rescue: mark the beacon, return its rewards for the caller.
+export function completeRescue(body) {
+  body.state = "rescued";
+  body.rescueProgress = 1;
+  return { samples: body.samples, coins: body.coins };
+}
+
+// Final expedition score for the settlement rating. Expert expeditions
+// bank a multiplier for beating the tighter clock.
 export function expeditionScore(state) {
-  return Math.round(
+  const base =
     state.samples * 10 +
     state.coins +
     Math.max(0, state.sols) * 15 +
     Math.max(0, state.ship.hull) * 2 +
-    wondersSurveyed(state.world) * 100
-  );
+    wondersSurveyed(state.world) * 100 +
+    (state.rescues || 0) * CONFIG.beaconScoreEach;
+  const multiplier = state.difficulty ? state.difficulty.scoreMultiplier : 1;
+  return Math.round(base * multiplier);
 }

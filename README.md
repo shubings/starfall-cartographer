@@ -13,17 +13,27 @@ identify them, hold position to survey them, and log every discovery. Deep
 in the sector sit three wonders — the ringed giant **Aurelia Prime**, the
 **Vigil Pulsar**, and the **Ancient Ark of Thren** — guarded by hull-chewing
 storm zones. Survey all three and dock back at Home Port Meridian before
-your 90 sols run out.
+your sols run out — and answer the distress beacons broadcasting from
+stranded crews while their life support lasts.
 
 ## How to play
 
+- **1 / 2 on the title screen** — choose your charter: **Standard**
+  (90 sols) or **Expert** (60 sols, expedition score ×1.25). Your best
+  expedition is remembered between visits.
 - **WASD / Arrow keys** — thrust. Release to drift on inertia; **X** brakes.
+  Touch play gets a virtual thrust joystick plus SCAN / DOCK / CHART
+  buttons after the first touch.
 - **Space or mouse click** — fire a scan pulse. The expanding ripple reveals
   hidden bodies as `?` contacts, nearest first.
 - **Fly within range of a contact** to identify it (name + world type).
 - **Hold still near an identified body** to survey it: the green progress
   ring fills, then the discovery lands in your log with samples and
-  starcoins.
+  starcoins. The **Vigil Pulsar** only yields in rhythm with its beam
+  sweep — progress races inside a beam window and crawls between passes.
+- **🆘 Distress beacons** — three stranded crews broadcast SOS rings.
+  Hold station beside one to take its crew aboard for starcoins, samples,
+  and score; dawdle too long and the beacon goes silent for good.
 - **E** — dock at a station or Home Port when close and slow. Stations sell
   refuels, hull repairs, and three upgrade tracks (bigger fuel tank, wider
   scan array, stronger engine), each with four levels. Home Port refuels
@@ -37,7 +47,8 @@ your 90 sols run out.
 
 - **Win:** survey all 3 wonders and dock at Home Port. The settlement
   screen rates your expedition S/A/B/C from samples, starcoins, sols to
-  spare, hull remaining, and wonders surveyed.
+  spare, hull remaining, wonders surveyed, and crews rescued — and flags
+  a new personal best when you beat your record.
 - **Lose:** hull reaches zero (storm zones drain it), the sol clock runs
   out away from home, or you strand yourself out of fuel far from any port.
 

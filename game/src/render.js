@@ -4,6 +4,7 @@
 // the world. All drawing is Canvas 2D with gradients — no image assets.
 import { CONFIG, FONT } from "./config.js";
 import { makeRng } from "./random.js";
+import { pulsarBeamAligned } from "./world.js";
 import { drawHud, drawScreens } from "./ui.js";
 
 export const LOG_PANEL_WIDTH = 332;
@@ -176,6 +177,16 @@ export function createRenderer(canvas) {
     for (let i = 0; i < 7; i++) {
       clouds.push({ ox: rng.range(-0.7, 0.7), oy: rng.range(-0.7, 0.7), rx: rng.range(0.18, 0.4), ry: rng.range(0.06, 0.13) });
     }
+    // Surface flavour by family: crater fields on rocky worlds, aurora
+    // curtains on icy and verdant ones. All seeded, so a world always
+    // wears the same face.
+    const craters = [];
+    if (pal.kind === "desert" || pal.kind === "ember" || pal.kind === "ice") {
+      for (let i = 0; i < 9; i++) {
+        craters.push({ ox: rng.range(-0.72, 0.72), oy: rng.range(-0.72, 0.72), r: rng.range(0.05, 0.13) });
+      }
+    }
+    const aurora = pal.kind === "ice" || pal.kind === "verdant";
 
     if (body.ringed) {
       ctx.save();
@@ -222,6 +233,21 @@ export function createRenderer(canvas) {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+    // Craters: dark bowls with a lit lower rim.
+    for (const crater of craters) {
+      const cxp = x + crater.ox * r;
+      const cyp = y + crater.oy * r;
+      const cr = crater.r * r;
+      ctx.fillStyle = "rgba(15,23,42,0.35)";
+      ctx.beginPath();
+      ctx.arc(cxp, cyp, cr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cxp, cyp, cr, Math.PI * 0.15, Math.PI * 0.85);
+      ctx.stroke();
+    }
     // Polar caps.
     ctx.fillStyle = pal.cap;
     ctx.beginPath();
@@ -236,7 +262,37 @@ export function createRenderer(canvas) {
     shade.addColorStop(1, "rgba(2,6,23,0.55)");
     ctx.fillStyle = shade;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    // Ring shadow: the front ring throws a soft band across the equator.
+    if (body.ringed) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(-0.32);
+      ctx.fillStyle = "rgba(2,6,23,0.28)";
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.16, r * 1.02, r * 0.13, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
+
+    // Aurora curtains shimmer over the poles of icy and verdant worlds.
+    if (aurora) {
+      ctx.save();
+      ctx.translate(x, y);
+      for (const pole of [-1, 1]) {
+        const shimmer = 0.5 + 0.5 * Math.sin(time * 1.8 + pole * 2 + (body.seed % 5));
+        ctx.strokeStyle = `rgba(110,231,183,${0.25 + shimmer * 0.4})`;
+        ctx.lineWidth = Math.max(1.5, r * 0.05);
+        ctx.beginPath();
+        ctx.ellipse(0, pole * r * 0.78, r * 0.52, r * 0.2, 0, Math.PI * 0.1, Math.PI * 0.9);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(167,139,250,${0.15 + shimmer * 0.3})`;
+        ctx.beginPath();
+        ctx.ellipse(0, pole * r * 0.88, r * 0.62, r * 0.24, 0, Math.PI * 0.15, Math.PI * 0.85);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     ctx.strokeStyle = "rgba(255,255,255,0.35)";
     ctx.lineWidth = 1.2;
@@ -445,27 +501,138 @@ export function createRenderer(canvas) {
     ctx.fill();
   }
 
+  // A distress beacon: a stranded pod broadcasting SOS rings. Rescued
+  // pods fly a green steady light; expired ones drift dark.
+  function drawBeacon(body, x, y, r, time) {
+    const rescued = body.state === "rescued";
+    const expired = body.state === "expired";
+    if (!expired) {
+      for (let i = 0; i < 2; i++) {
+        const pulse = ((time * 0.55 + i * 0.5) % 1);
+        ctx.strokeStyle = rescued
+          ? `rgba(74,222,128,${(1 - pulse) * 0.55})`
+          : `rgba(251,146,60,${(1 - pulse) * 0.75})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(x, y, r * (0.7 + pulse * 2.1), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(0.4);
+    ctx.fillStyle = expired ? "#475569" : "#f97316";
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.8, -r * 0.35);
+    ctx.lineTo(r * 0.55, -r * 0.5);
+    ctx.lineTo(r * 0.95, 0);
+    ctx.lineTo(r * 0.55, r * 0.5);
+    ctx.lineTo(-r * 0.8, r * 0.35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = expired ? "#64748b" : "#fdba74";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = expired ? "#334155" : "#ffedd5";
+    ctx.beginPath();
+    ctx.arc(r * 0.25, 0, r * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    if (!expired && !rescued) {
+      ctx.fillStyle = "#fed7aa";
+      ctx.font = `bold ${Math.max(11, r * 0.62)}px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.fillText("SOS", x, y - r * 1.15);
+    }
+    if (body.rescueProgress > 0 && body.state === "identified") {
+      ctx.strokeStyle = "rgba(251,146,60,0.3)";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "#fb923c";
+      ctx.beginPath();
+      ctx.arc(x, y, r + 12, -Math.PI / 2, -Math.PI / 2 + body.rescueProgress * Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#ffedd5";
+      ctx.font = `bold 15px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.fillText(`RESCUING ${Math.round(body.rescueProgress * 100)}%`, x, y - r - 22);
+    }
+  }
+
+  // Engine exhaust particles shed by the ship while thrusting.
+  function drawParticles(state, view) {
+    if (view.chart) return;
+    for (const p of state.particles) {
+      const s = toScreen(view, p.x, p.y);
+      if (s.x < -20 || s.y < -20 || s.x > viewW + 20 || s.y > viewH + 20) continue;
+      const fade = 1 - p.life / p.maxLife;
+      ctx.fillStyle = fade > 0.55
+        ? `rgba(254,240,138,${fade * 0.85})`
+        : `rgba(251,146,60,${fade * 0.7})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, p.size * (0.6 + fade * 0.6), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Chart labels get nudged apart: each frame keeps a registry of placed
+  // label boxes, and a label that would overlap an earlier one slides
+  // down (with a leader tick) until it clears.
+  let placedLabels = [];
+
   function drawBodyLabel(body, x, y, r, view) {
     const isWonder = body.kind === "wonder";
+    const isBeacon = body.kind === "beacon";
     const nameSize = view.chart ? 14 : 19;
     const subSize = view.chart ? 11 : 13.5;
     ctx.textAlign = "center";
     ctx.font = `bold ${nameSize}px ${FONT}`;
-    const name = isWonder ? `★ ${body.name}` : body.name;
+    const name = isWonder ? `★ ${body.name}` : isBeacon && body.state !== "rescued" && body.state !== "expired" ? `🆘 ${body.name}` : body.name;
     const w = Math.max(ctx.measureText(name).width, 60) + 16;
-    const ly = y + r + (view.chart ? 16 : 24);
-    if (ly - nameSize - 4 < 66) return; // keep labels out from under the HUD bar
+    const labelH = view.chart ? nameSize + 10 : nameSize + subSize + 12;
+    let ly = y + r + (view.chart ? 16 : 24);
+    if (ly - nameSize - 4 < 116) return; // keep labels clear of the HUD + objective bars
+    // Bottom-left is minimap territory: a label that would slide under it
+    // goes above its body instead.
+    if (!view.chart && x < 240 && ly + labelH > view.h - 232) ly = y - r - 12;
+    if (view.chart) {
+      // Slide down until clear of labels already placed this frame.
+      let guard = 0;
+      let moved = false;
+      while (guard < 6) {
+        const clash = placedLabels.some((box) =>
+          Math.abs(box.x - x) < (box.w + w) / 2 && Math.abs(box.y - (ly - nameSize - 4)) < labelH + 2);
+        if (!clash) break;
+        ly += labelH + 4;
+        moved = true;
+        guard += 1;
+      }
+      if (moved) {
+        ctx.strokeStyle = "rgba(165,243,252,0.5)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y + r + 2);
+        ctx.lineTo(x, ly - nameSize - 4);
+        ctx.stroke();
+      }
+      placedLabels.push({ x, y: ly - nameSize - 4, w });
+    }
     ctx.fillStyle = "rgba(2,6,23,0.72)";
     ctx.beginPath();
-    ctx.roundRect(x - w / 2, ly - nameSize - 4, w, view.chart ? nameSize + 10 : nameSize + subSize + 12, 6);
+    ctx.roundRect(x - w / 2, ly - nameSize - 4, w, labelH, 6);
     ctx.fill();
-    ctx.fillStyle = isWonder ? "#fde68a" : "#f1f5f9";
+    ctx.fillStyle = isWonder ? "#fde68a" : isBeacon ? "#fed7aa" : "#f1f5f9";
     ctx.fillText(name, x, ly);
     if (!view.chart) {
       // (chart view keeps labels to a single line to avoid overlap)
       ctx.font = `${subSize}px ${FONT}`;
-      ctx.fillStyle = body.state === "surveyed" ? "#86efac" : "#a5b4fc";
-      const sub = body.state === "surveyed" ? `${body.label} · Surveyed ✓` : body.label;
+      ctx.fillStyle = body.state === "surveyed" || body.state === "rescued" ? "#86efac" : body.state === "expired" ? "#94a3b8" : "#a5b4fc";
+      const sub = body.state === "surveyed" ? `${body.label} · Surveyed ✓`
+        : body.state === "rescued" ? "Crew rescued ✓"
+        : body.state === "expired" ? "Beacon silent — too late"
+        : body.label;
       ctx.fillText(sub, x, ly + subSize + 3);
     }
   }
@@ -522,6 +689,12 @@ export function createRenderer(canvas) {
       ctx.font = `bold 17px ${FONT}`;
       ctx.textAlign = "center";
       ctx.fillText(`SURVEYING ${Math.round(body.surveyProgress * 100)}%`, p.x, p.y - r - 24);
+      if (body.wonderKind === "pulsar") {
+        const aligned = pulsarBeamAligned(state.time);
+        ctx.fillStyle = aligned ? "#4ade80" : "#94a3b8";
+        ctx.font = `bold 13px ${FONT}`;
+        ctx.fillText(aligned ? "● BEAM WINDOW — LOCKED ON" : "○ waiting for beam window", p.x, p.y - r - 44);
+      }
     }
 
     if (body.kind === "home") drawStation(p.x, p.y, r, state.time, true);
@@ -530,9 +703,10 @@ export function createRenderer(canvas) {
     else if (body.kind === "wonder" && body.wonderKind === "ark") drawArk(p.x, p.y, r, state.time);
     else if (body.kind === "ruin") drawRuin(p.x, p.y, r, state.time);
     else if (body.kind === "signal") drawSignal(p.x, p.y, r, state.time);
+    else if (body.kind === "beacon") drawBeacon(body, p.x, p.y, Math.max(16, r), state.time);
     else drawPlanetSphere(body, p.x, p.y, r, state.time);
 
-    if (body.state === "surveyed") {
+    if (body.state === "surveyed" || body.state === "rescued") {
       ctx.strokeStyle = "rgba(74,222,128,0.65)";
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -679,23 +853,34 @@ export function createRenderer(canvas) {
     const playRight = viewW - LOG_PANEL_WIDTH - 8;
     const top = 122;
     const bottom = viewH - 12;
+    const placedMarkers = [];
     for (const body of state.world.bodies) {
-      if (body.state === "hidden" || body.state === "surveyed") continue;
+      if (body.state === "hidden" || body.state === "surveyed" || body.state === "rescued" || body.state === "expired") continue;
       const p = toScreen(view, body.x, body.y);
       const onScreen = p.x > 30 && p.x < playRight && p.y > top && p.y < bottom;
       if (onScreen) continue;
       let mx = Math.min(Math.max(p.x, 34), playRight - 6);
-      const my = Math.min(Math.max(p.y, top + 16), bottom - 6);
+      let my = Math.min(Math.max(p.y, top + 16), bottom - 6);
       // Keep markers clear of the minimap panel in the bottom-left corner:
       // slide them right along the bottom edge instead of up into the scene.
       if (mx < 222 && my > viewH - 222) mx = 224;
+      // Declutter: nudge a marker along its edge when another sits on top;
+      // at the bottom clamp, slide sideways instead of stacking labels.
+      let guard = 0;
+      while (guard < 6 && placedMarkers.some((m) => Math.abs(m.x - mx) < 52 && Math.abs(m.y - my) < 30)) {
+        if (my < bottom - 38) my += 32;
+        else mx = Math.min(playRight - 6, mx + 56);
+        guard += 1;
+      }
+      placedMarkers.push({ x: mx, y: my });
       const angle = Math.atan2(p.y - my, p.x - mx);
       const isWonder = body.kind === "wonder" && body.state === "identified";
+      const isBeacon = body.kind === "beacon";
       const isStation = body.kind === "station" || body.kind === "home";
       ctx.save();
       ctx.translate(mx, my);
       ctx.rotate(angle);
-      ctx.fillStyle = isWonder ? "#fbbf24" : isStation ? "#38bdf8" : "#67e8f9";
+      ctx.fillStyle = isWonder ? "#fbbf24" : isBeacon ? "#fb923c" : isStation ? "#38bdf8" : "#67e8f9";
       ctx.beginPath();
       ctx.moveTo(11, 0);
       ctx.lineTo(-7, -7);
@@ -703,7 +888,15 @@ export function createRenderer(canvas) {
       ctx.closePath();
       ctx.fill();
       ctx.restore();
-      ctx.fillStyle = isWonder ? "#fde68a" : "#cffafe";
+      // A bottom-edge marker whose label would land on an on-screen body's
+      // label keeps its arrow but drops the text.
+      const labelBlocked = my > viewH - 70 && state.world.bodies.some((b) => {
+        if (b.state === "hidden" || b.state === "blip") return false;
+        const bp = toScreen(view, b.x, b.y);
+        return bp.y > viewH - 190 && bp.y < viewH && Math.abs(bp.x - mx) < 95;
+      });
+      if (labelBlocked) continue;
+      ctx.fillStyle = isWonder ? "#fde68a" : isBeacon ? "#fed7aa" : "#cffafe";
       ctx.font = `bold 12px ${FONT}`;
       ctx.textAlign = "center";
       const label = body.state === "blip" ? "?" : body.name.split(" ")[0];
@@ -716,11 +909,13 @@ export function createRenderer(canvas) {
   function draw(state) {
     const view = computeView(state);
     state.view = view;
+    placedLabels = [];
     drawBackground(state, view);
     drawStorms(state, view);
     drawRipples(state, view);
     for (const body of state.world.bodies) drawBody(state, view, body);
     drawRoute(state, view);
+    drawParticles(state, view);
     drawShip(state, view);
     drawEdgeMarkers(state, view);
     drawHud(ctx, state, view);
