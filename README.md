@@ -1,5 +1,11 @@
 # Starfall Cartographer
 
+[![make.fun · best-space-exploration-game-20261204-1200](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+[![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/shubings/starfall-cartographer/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+[![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/shubings/starfall-cartographer/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+
+An entry for the make.fun bounty
+[Make the best space exploration game](https://make.fun/bounty/best-space-exploration-game-20261204-1200).
 A top-down space exploration game built with Canvas 2D and zero external
 libraries. You pilot the survey ship **SSV Cartographer** across a seeded,
 unmapped sector: fire scan pulses to reveal hidden worlds, fly close to
