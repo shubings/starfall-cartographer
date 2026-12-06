@@ -594,6 +594,14 @@ export function createRenderer(canvas) {
     const labelH = view.chart ? nameSize + 10 : nameSize + subSize + 12;
     let ly = y + r + (view.chart ? 16 : 24);
     if (ly - nameSize - 4 < 116) return; // keep labels clear of the HUD + objective bars
+    // Keep labels inside the play area: one centred on a body near the
+    // right edge would slide under the discovery-log panel, so clamp its
+    // centre (the body itself stays put) or skip it when fully covered.
+    if (!view.chart) {
+      const playRight = viewW - LOG_PANEL_WIDTH - 8;
+      if (x - w / 2 > playRight) return;
+      x = Math.min(Math.max(x, w / 2 + 6), playRight - w / 2 - 6);
+    }
     // Bottom-left is minimap territory: a label that would slide under it
     // goes above its body instead.
     if (!view.chart && x < 240 && ly + labelH > view.h - 232) ly = y - r - 12;
@@ -657,7 +665,7 @@ export function createRenderer(canvas) {
       ctx.font = `bold ${view.chart ? 15 : 22}px ${FONT}`;
       ctx.textAlign = "center";
       ctx.fillText("?", p.x, p.y + 7);
-      if (!view.chart) {
+      if (!view.chart && p.x > 60 && p.x < viewW - LOG_PANEL_WIDTH - 70 && p.y > 130) {
         ctx.font = `12px ${FONT}`;
         ctx.fillStyle = "rgba(165,243,252,0.8)";
         ctx.fillText("unknown contact", p.x, p.y + Math.max(14, r * 0.7) + 15);
@@ -854,11 +862,23 @@ export function createRenderer(canvas) {
     const top = 122;
     const bottom = viewH - 12;
     const placedMarkers = [];
-    for (const body of state.world.bodies) {
-      if (body.state === "hidden" || body.state === "surveyed" || body.state === "rescued" || body.state === "expired") continue;
+    // Priority order: wonders and beacons keep their labels; plain blips
+    // yield first when an edge gets crowded.
+    const priority = (b) => (b.kind === "wonder" && b.state === "identified" ? 0
+      : b.kind === "beacon" ? 1
+        : b.kind === "station" || b.kind === "home" ? 2
+          : b.state === "identified" ? 3 : 4);
+    const candidates = state.world.bodies
+      .filter((b) => b.state !== "hidden" && b.state !== "surveyed" && b.state !== "rescued" && b.state !== "expired")
+      .sort((a, b) => priority(a) - priority(b));
+    let blipMarkers = 0;
+    for (const body of candidates) {
       const p = toScreen(view, body.x, body.y);
       const onScreen = p.x > 30 && p.x < playRight && p.y > top && p.y < bottom;
       if (onScreen) continue;
+      if (placedMarkers.length >= 7) continue; // priority order already applied
+      if (body.state === "blip" && blipMarkers >= 5) continue;
+      if (body.state === "blip") blipMarkers += 1;
       let mx = Math.min(Math.max(p.x, 34), playRight - 6);
       let my = Math.min(Math.max(p.y, top + 16), bottom - 6);
       // Keep markers clear of the minimap panel in the bottom-left corner:
@@ -866,10 +886,11 @@ export function createRenderer(canvas) {
       if (mx < 222 && my > viewH - 222) mx = 224;
       // Declutter: nudge a marker along its edge when another sits on top;
       // at the bottom clamp, slide sideways instead of stacking labels.
+      // A marker nudged twice keeps its arrow but drops its label text.
       let guard = 0;
-      while (guard < 6 && placedMarkers.some((m) => Math.abs(m.x - mx) < 52 && Math.abs(m.y - my) < 30)) {
-        if (my < bottom - 38) my += 32;
-        else mx = Math.min(playRight - 6, mx + 56);
+      while (guard < 8 && placedMarkers.some((m) => Math.abs(m.x - mx) < 58 && Math.abs(m.y - my) < 44)) {
+        if (my < bottom - 52) my += 46;
+        else mx = Math.min(playRight - 6, mx + 60);
         guard += 1;
       }
       placedMarkers.push({ x: mx, y: my });
@@ -895,7 +916,7 @@ export function createRenderer(canvas) {
         const bp = toScreen(view, b.x, b.y);
         return bp.y > viewH - 190 && bp.y < viewH && Math.abs(bp.x - mx) < 95;
       });
-      if (labelBlocked) continue;
+      if (labelBlocked || guard >= 2) continue;
       ctx.fillStyle = isWonder ? "#fde68a" : isBeacon ? "#fed7aa" : "#cffafe";
       ctx.font = `bold 12px ${FONT}`;
       ctx.textAlign = "center";

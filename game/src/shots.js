@@ -125,9 +125,10 @@ function snapCamera(state) {
 
 // --- Scenes --------------------------------------------------------------------
 
-// 1-cover: mid-expedition at the ringed giant — ship thrusting in the
-// centre with its exhaust trail lit, wonder + escort planets labelled, a
-// rescued crew in the log, and a second beacon calling off-frame.
+// 1-cover: the expedition mid-flight at the ringed giant — the wonder just
+// surveyed (WONDERS 1/3, fresh log entry on top), healthy fuel after a
+// station stop, ship thrusting past with a scan pulse still expanding, and
+// a second beacon calling off-frame.
 function stageCover(state, api) {
   api.launch(state);
   const giant = wonderByKind(state, "ringed");
@@ -141,30 +142,31 @@ function stageCover(state, api) {
   if (escorts[0]) surveyBody(state, api, escorts[0]);
   refuelIfNeeded(state, api, 45);
   if (escorts[1]) surveyBody(state, api, escorts[1]);
+  // Survey the giant itself so the cover shows real progress, then top up
+  // fuel so the HUD reads healthy, not stranded.
+  surveyBody(state, api, giant);
+  refuelIfNeeded(state, api, 85);
   // Identify another beacon near the giant so its SOS edge marker shows.
   const nearBeacon = nearestBeacon(state, giant);
   if (nearBeacon && nearBeacon.distance < 1400) identifyBeacon(state, api, nearBeacon.body);
 
-  // Identify the giant and any other nearby planets without surveying them.
-  flyTo(state, api, giant.x - 240, giant.y - 60, { arriveDist: 30, scanEvery: 2 });
-  scanAndSettle(state, api, 1.5);
-  for (const planet of planetsNear(state, giant, 700)) {
-    if (planet.state === "surveyed" || planet.state === "identified") continue;
-    flyTo(state, api, planet.x - 180, planet.y, { arriveDist: 40, scanEvery: 2 });
-    scanAndSettle(state, api, 1.2);
-  }
-
-  // Final pose: the centroid of the giant and its two escorts, so all three
-  // labelled worlds frame the ship; thrust toward the giant for the flame.
-  const frame = [giant, ...escorts.slice(0, 2)];
-  const px = frame.reduce((sum, b) => sum + b.x, 0) / frame.length;
-  const py = frame.reduce((sum, b) => sum + b.y, 0) / frame.length;
-  flyTo(state, api, px, py, { arriveDist: 22, cruiseSpeed: 170 });
-  scanAndSettle(state, api, 1.3);
+  // Final pose: ship below-left of the giant, thrusting up toward it with
+  // the exhaust trail lit; a fresh scan pulse mid-expansion sells the
+  // "scan to reveal" verb in a still frame.
+  flyTo(state, api, giant.x - 330, giant.y + 190, { arriveDist: 24, cruiseSpeed: 170, scanEvery: 2.4 });
+  scanAndSettle(state, api, 1.2);
+  api.fireScan(state);
   const toward = steerTo(state, giant.x, giant.y, 120);
-  for (let i = 0; i < 38; i++) step(state, api, toward);
+  for (let i = 0; i < 30; i++) step(state, api, toward);
+  // Highlight the wonder-surveyed entry: it is the cover's headline.
+  const wonderEntry = [...state.log].reverse().find((e) => e.kind === "wonder" && e.text.includes("surveyed"));
+  if (wonderEntry) {
+    state.freshLogSol = wonderEntry.sol;
+    state.freshLogText = wonderEntry.text;
+  }
   state.freshLogAt = state.time;
   snapCamera(state);
+  state.camera.y += 46;
 }
 
 // 2-survey: mid-survey of the Vigil Pulsar inside a beam window — twin
@@ -195,7 +197,10 @@ function stageSurvey(state, api) {
   api.fireScan(state);
   for (let i = 0; i < 14; i++) step(state, api, brakeVector(state.ship));
   state.freshLogAt = state.time;
-  snapCamera(state);
+  // Frame the pulsar near centre with the ship beside it; nudging the
+  // camera down keeps the northern planet out of the HUD band.
+  state.camera.x = pulsar.x - 90;
+  state.camera.y = pulsar.y + 90;
 }
 
 // 3-map: chart view — full sector, plotted route to the target wonder,
@@ -271,9 +276,18 @@ function stageReturn(state, api) {
   snapCamera(state);
 }
 
+// 2-howto: the title screen itself — the three-step how-to-play, charter
+// choice, and launch button, held at a moment the button pulse is bright.
+function stageTitle(state, api) {
+  state.time = 0.9;
+  state.camera.x = 0;
+  state.camera.y = 40;
+}
+
 export function stageShot(state, api, name) {
   state.muted = true;
-  if (name === "survey") stageSurvey(state, api);
+  if (name === "title") stageTitle(state, api);
+  else if (name === "survey") stageSurvey(state, api);
   else if (name === "map") stageMap(state, api);
   else if (name === "return") stageReturn(state, api);
   else stageCover(state, api);

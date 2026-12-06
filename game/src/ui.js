@@ -190,8 +190,10 @@ function drawLogPanel(ctx, state, view) {
     const entry = entries[i];
     const isFresh = state.freshLogSol === entry.sol && state.freshLogText === entry.text && state.time - state.freshLogAt < 4;
     ctx.font = `bold 16.5px ${FONT}`;
-    const titleLines = wrapLines(ctx, entry.text, w - 84);
-    const entryH = titleLines.length * 20 + (entry.detail ? 19 : 0) + 16;
+    const titleLines = wrapLines(ctx, entry.text, w - 100);
+    ctx.font = `14.5px ${FONT}`;
+    const detailLines = entry.detail ? wrapLines(ctx, entry.detail, w - 100) : [];
+    const entryH = titleLines.length * 20 + detailLines.length * 19 + 16;
     if (cursorY + entryH > y + h - 8) break;
     if (isFresh) {
       ctx.fillStyle = "rgba(74,222,128,0.16)";
@@ -211,11 +213,11 @@ function drawLogPanel(ctx, state, view) {
       ctx.fillText(line, x + 84, cursorY + li * 20);
     });
     cursorY += titleLines.length * 20;
-    if (entry.detail) {
+    if (detailLines.length > 0) {
       ctx.font = `14.5px ${FONT}`;
       ctx.fillStyle = "#86efac";
-      ctx.fillText(entry.detail, x + 84, cursorY + 2);
-      cursorY += 19;
+      detailLines.forEach((line, li) => ctx.fillText(line, x + 84, cursorY + 2 + li * 19));
+      cursorY += detailLines.length * 19;
     }
     cursorY += 16;
     ctx.strokeStyle = "rgba(148,163,184,0.14)";
@@ -289,6 +291,7 @@ function drawObjective(ctx, state, view) {
   const wonders = wondersSurveyed(state.world);
   let text;
   if (state.hint) text = state.hint;
+  else if (state.coach) text = state.coach;
   else if (wonders >= CONFIG.wondersRequired) text = "All wonders surveyed — return to Home Port Meridian and dock (E).";
   else {
     const beacons = activeBeacons(state.world).length;
@@ -322,8 +325,9 @@ export function dockButtons(state, view) {
   const y = 150;
   const rows = [];
   const ship = state.ship;
-  rows.push({ id: "refuel", label: `Refuel to full — ${CONFIG.refuelCost} starcoins`, sub: `Fuel now ${Math.ceil(ship.fuel)} / ${ship.maxFuel}`, key: "1" });
-  rows.push({ id: "repair", label: `Repair hull +${CONFIG.repairAmount} — ${CONFIG.repairCost} starcoins`, sub: `Hull now ${Math.ceil(ship.hull)} / ${CONFIG.startingHull}`, key: "2" });
+  const atHome = state.dockStation && state.dockStation.kind === "home";
+  rows.push({ id: "refuel", label: atHome ? "Refuel to full — FREE at Home Port" : `Refuel to full — ${CONFIG.refuelCost} starcoins`, sub: `Fuel now ${Math.ceil(ship.fuel)} / ${ship.maxFuel}`, key: "1" });
+  rows.push({ id: "repair", label: atHome ? "Repair hull to full — FREE at Home Port" : `Repair hull +${CONFIG.repairAmount} — ${CONFIG.repairCost} starcoins`, sub: `Hull now ${Math.ceil(ship.hull)} / ${CONFIG.startingHull}`, key: "2" });
   UPGRADES.forEach((upgrade, i) => {
     const level = ship.upgrades[upgrade.id] || 0;
     const maxed = level >= upgrade.maxLevel;
@@ -350,46 +354,90 @@ export function drawScreens(ctx, state, view) {
   }
 }
 
+// Title-screen hit areas, shared with main.js so the drawn buttons are the
+// clickable ones (mouse and touch launch without hunting for Enter).
+export function titleButtons(state, view) {
+  const w = 660;
+  const x = (view.w - 332 - w) / 2;
+  const y = 84;
+  const diffs = [CONFIG.difficulties.standard, CONFIG.difficulties.expert];
+  const buttons = diffs.map((diff, i) => ({
+    id: `charter-${diff.id}`,
+    x: x + w / 2 + (i === 0 ? -262 : 12),
+    y: y + 428,
+    w: 250,
+    h: 46,
+  }));
+  buttons.push({ id: "launch", x: x + w / 2 - 150, y: y + 490, w: 300, h: 54 });
+  return buttons;
+}
+
 function drawTitle(ctx, state, view) {
   ctx.fillStyle = "rgba(2,4,12,0.55)";
   ctx.fillRect(0, 0, view.w - 332, view.h);
-  const w = 640;
+  const w = 660;
   const x = (view.w - 332 - w) / 2;
-  const y = 92;
-  panel(ctx, x, y, w, 545, 16);
+  const y = 84;
+  panel(ctx, x, y, w, 572, 16);
   ctx.textAlign = "center";
-  ctx.font = `bold 46px ${FONT}`;
+  ctx.font = `bold 44px ${FONT}`;
   ctx.fillStyle = "#f8fafc";
-  ctx.fillText("STARFALL", x + w / 2, y + 72);
-  ctx.fillText("CARTOGRAPHER", x + w / 2, y + 122);
+  ctx.fillText("STARFALL CARTOGRAPHER", x + w / 2, y + 62);
   ctx.font = `17px ${FONT}`;
   ctx.fillStyle = "#a5b4fc";
-  ctx.fillText("Chart an unmapped sector. Survey its three wonders. Come home.", x + w / 2, y + 156);
+  ctx.fillText("Chart an unmapped sector. Survey its three wonders. Come home.", x + w / 2, y + 92);
 
-  const lines = [
-    "WASD / Arrows — thrust (release to drift) · X — brake",
-    "Space or Click — fire a scan pulse to reveal hidden worlds",
-    "Fly close to identify a contact, then hold still to survey it",
-    "🆘 Rescue distress beacons before their life support ends",
-    "Dock at stations (E) to refuel, repair, and buy upgrades",
-    "Beware purple storm zones — they chew through your hull",
-    "Tab / M — star chart with a plotted route to the next wonder",
+  // The whole game in three steps, readable at a glance.
+  const steps = [
+    { n: "1", head: "SCAN", body: "Space / click fires a pulse that reveals hidden worlds" },
+    { n: "2", head: "SURVEY", body: "Fly close to identify, then hold still (X = brake) to survey" },
+    { n: "3", head: "RETURN", body: "Survey 3 wonders, then dock home before your sols run out" },
   ];
-  ctx.font = `17.5px ${FONT}`;
+  steps.forEach((step, i) => {
+    const sy = y + 118 + i * 62;
+    ctx.fillStyle = "rgba(56,189,248,0.10)";
+    ctx.beginPath();
+    ctx.roundRect(x + 36, sy, w - 72, 52, 10);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(125,211,252,0.35)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = "#22d3ee";
+    ctx.beginPath();
+    ctx.arc(x + 66, sy + 26, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#082f49";
+    ctx.font = `bold 20px ${FONT}`;
+    ctx.fillText(step.n, x + 66, sy + 33);
+    ctx.textAlign = "left";
+    ctx.font = `bold 19px ${FONT}`;
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillText(step.head, x + 96, sy + 24);
+    ctx.font = `16px ${FONT}`;
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText(step.body, x + 96, sy + 44);
+    ctx.textAlign = "center";
+  });
+
+  const extras = [
+    "🆘 Hold station beside distress beacons to rescue crews for starcoins",
+    "Dock at stations (E) to refuel, repair, and buy upgrades · Tab = star chart",
+    "WASD / Arrows thrust (release to drift) · avoid purple storm zones",
+  ];
+  ctx.font = `16px ${FONT}`;
   ctx.fillStyle = "#e2e8f0";
-  lines.forEach((line, i) => ctx.fillText(line, x + w / 2, y + 196 + i * 29));
+  extras.forEach((line, i) => ctx.fillText(line, x + w / 2, y + 336 + i * 27));
 
   // Charter choice: Standard's roomy clock, or Expert's tight one with a
-  // score multiplier for beating it.
+  // score multiplier for beating it. Clickable, or keys 1 / 2.
   const diffs = [CONFIG.difficulties.standard, CONFIG.difficulties.expert];
+  const buttons = titleButtons(state, view);
   diffs.forEach((diff, i) => {
-    const bw = 250;
-    const bx = x + w / 2 + (i === 0 ? -bw - 10 : 10);
-    const by = y + 408;
+    const btn = buttons[i];
     const selected = state.difficulty.id === diff.id;
     ctx.fillStyle = selected ? "rgba(74,222,128,0.18)" : "rgba(56,189,248,0.08)";
     ctx.beginPath();
-    ctx.roundRect(bx, by, bw, 46, 9);
+    ctx.roundRect(btn.x, btn.y, btn.w, btn.h, 9);
     ctx.fill();
     ctx.strokeStyle = selected ? "#4ade80" : "rgba(125,211,252,0.45)";
     ctx.lineWidth = selected ? 2.2 : 1.2;
@@ -397,20 +445,31 @@ function drawTitle(ctx, state, view) {
     ctx.font = `bold 15px ${FONT}`;
     ctx.fillStyle = selected ? "#bbf7d0" : "#e0f2fe";
     const bonus = diff.scoreMultiplier > 1 ? ` · ×${diff.scoreMultiplier} score` : "";
-    ctx.fillText(`${i + 1} · ${diff.name} — ${diff.sols} sols${bonus}`, bx + bw / 2, by + 29);
+    ctx.fillText(`${i + 1} · ${diff.name} — ${diff.sols} sols${bonus}`, btn.x + btn.w / 2, btn.y + 29);
   });
 
   if (state.best) {
     ctx.font = `bold 15px ${FONT}`;
     ctx.fillStyle = "#fcd34d";
-    ctx.fillText(`Best expedition: ${state.best.score} pts · Rating ${state.best.rating} (${state.best.difficulty})`, x + w / 2, y + 478);
+    ctx.fillText(`Best expedition: ${state.best.score} pts · Rating ${state.best.rating} (${state.best.difficulty})`, x + w / 2, y + 414);
   }
-  const blink = Math.sin(state.time * 3.2) > -0.25;
-  if (blink) {
-    ctx.font = `bold 24px ${FONT}`;
-    ctx.fillStyle = "#4ade80";
-    ctx.fillText("Press Enter to launch", x + w / 2, y + 512);
-  }
+
+  // Big launch button: click, tap, or press Enter.
+  const launchBtn = buttons[2];
+  const pulse = 0.82 + 0.18 * Math.sin(state.time * 3.2);
+  ctx.fillStyle = `rgba(34,197,94,${pulse.toFixed(3)})`;
+  ctx.beginPath();
+  ctx.roundRect(launchBtn.x, launchBtn.y, launchBtn.w, launchBtn.h, 12);
+  ctx.fill();
+  ctx.strokeStyle = "#bbf7d0";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.font = `bold 24px ${FONT}`;
+  ctx.fillStyle = "#052e16";
+  ctx.fillText("▶ LAUNCH EXPEDITION", launchBtn.x + launchBtn.w / 2, launchBtn.y + 36);
+  ctx.font = `14px ${FONT}`;
+  ctx.fillStyle = "#94a3b8";
+  ctx.fillText("Click / tap the button, or press Enter", x + w / 2, launchBtn.y + launchBtn.h + 24);
 }
 
 function drawDock(ctx, state, view) {

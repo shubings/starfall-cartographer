@@ -12,7 +12,7 @@ import {
 import { createShip, updateShip, shipSpeed, brakeVector } from "./ship.js";
 import { createInput, ACTION_SCAN, ACTION_DOCK, ACTION_CHART, ACTION_CONFIRM, ACTION_RESTART, ACTION_CANCEL } from "./input.js";
 import { createRenderer } from "./render.js";
-import { dockButtons } from "./ui.js";
+import { dockButtons, titleButtons } from "./ui.js";
 import { sfx } from "./audio.js";
 import { stageShot } from "./shots.js";
 
@@ -72,6 +72,8 @@ export function newExpedition(seed, difficultyId = "standard") {
     messageUntil: -1,
     hint: "",
     hintWarn: false,
+    coach: "",
+    scansFired: 0,
     surveyTargetId: null,
     surveyTickMark: 0,
     dockStation: null,
@@ -118,6 +120,7 @@ export function launch(state) {
 
 export function fireScan(state) {
   if (state.mode !== "playing" || state.scanCooldown > 0) return false;
+  state.scansFired += 1;
   state.scanCooldown = CONFIG.scanCooldown;
   state.ripples.push({
     x: state.ship.x,
@@ -337,6 +340,18 @@ export function stepPlaying(state, dt, thrustVec) {
   updateIdentify(state);
   updateSurvey(state, dt);
   updateBeacons(state, dt);
+
+  // First-minute coach: one plain next step at a time until the player has
+  // scanned, identified, and surveyed once. Then it gets out of the way.
+  const anyIdentified = state.world.bodies.some((b) => b.state === "identified" || b.state === "surveyed");
+  const anySurveyed = state.world.bodies.some((b) => b.state === "surveyed");
+  state.coach = state.scansFired === 0
+    ? "▶ First step: press Space (or click) to fire a scan pulse"
+    : !anyIdentified
+      ? "Cyan blips are hidden worlds — fly close to one to identify it (WASD thrust · X brake)"
+      : !anySurveyed
+        ? "Hold still beside the world (X to brake) until the survey ring fills"
+        : "";
   updateParticles(state, dt);
   updateRouteTarget(state);
 
@@ -510,16 +525,39 @@ function frame(now, last) {
     state.camera.y += (40 - state.camera.y) * 0.05;
     // Charter choice: 1 = Standard, 2 = Expert. Re-chart the same sector
     // under the new clock so the title readouts stay honest.
+    const selectCharter = (pick) => {
+      if (!pick || pick === state.difficulty.id) return false;
+      const keepMuted = state.muted;
+      state = newExpedition(baseSeed + restartCount * 7919, pick);
+      state.muted = keepMuted;
+      announce(`${state.difficulty.name} charter selected: ${state.difficulty.sols} sols.`);
+      return true;
+    };
     for (const d of digits) {
-      const pick = d === 1 ? "standard" : d === 2 ? "expert" : null;
-      if (pick && pick !== state.difficulty.id) {
-        const keepMuted = state.muted;
-        state = newExpedition(baseSeed + restartCount * 7919, pick);
-        state.muted = keepMuted;
-        announce(`${state.difficulty.name} charter selected: ${state.difficulty.sols} sols.`);
+      selectCharter(d === 1 ? "standard" : d === 2 ? "expert" : null);
+    }
+    // Clicks/taps: charter buttons select, the launch button (or anywhere
+    // else) launches. A charter click must not also launch via the mouse
+    // scan action queued by the same press.
+    let charterClicked = false;
+    if (state.view) {
+      for (const click of clicks) {
+        for (const btn of titleButtons(state, state.view)) {
+          if (click.x >= btn.x && click.x <= btn.x + btn.w && click.y >= btn.y && click.y <= btn.y + btn.h) {
+            if (btn.id === "launch") {
+              launch(state);
+              announce("Expedition launched. Press Space to scan.");
+            } else {
+              selectCharter(btn.id.replace("charter-", ""));
+              charterClicked = true;
+            }
+            break;
+          }
+        }
+        if (state.mode !== "title" || charterClicked) break;
       }
     }
-    if (actions & (ACTION_CONFIRM | ACTION_SCAN)) {
+    if (state.mode === "title" && !charterClicked && (actions & (ACTION_CONFIRM | ACTION_SCAN))) {
       launch(state);
       announce("Expedition launched. Press Space to scan.");
     }

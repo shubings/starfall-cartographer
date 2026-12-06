@@ -40,8 +40,11 @@ stranded crews while their life support lasts.
   and repairs for free.
 - **Tab / M** — star chart: the whole sector with storm zones shaded and a
   dashed route plotted to your target wonder.
-- **Enter** — launch from the title screen. **R** — start a new sector
+- **Enter, or click/tap the green LAUNCH button** — launch from the title
+  screen (charter buttons are clickable too). **R** — start a new sector
   after victory or defeat. **Esc** — undock.
+- **First-minute coach** — the objective bar walks you through your first
+  scan, first identification, and first survey, then gets out of the way.
 
 ## Win / lose
 
@@ -63,7 +66,7 @@ node serve.ts --port 8080
 
 then open `http://localhost:8080`. Add `?seed=N` for a specific sector.
 Screenshot scenes are staged deterministically with
-`?shot=cover|survey|map|return&seed=7`.
+`?shot=cover|title|survey|map|return&seed=7`.
 
 ## Structure
 
