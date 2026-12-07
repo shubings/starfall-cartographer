@@ -12,6 +12,7 @@ import {
 import { createShip, updateShip, shipSpeed, brakeVector } from "./ship.js";
 import { createInput, ACTION_SCAN, ACTION_DOCK, ACTION_CHART, ACTION_CONFIRM, ACTION_RESTART, ACTION_CANCEL } from "./input.js";
 import { createRenderer } from "./render.js";
+import { planRoute, nextTargetAdvice, surveyPreview, nearestPortAdvice } from "./route.js";
 import { dockButtons, titleButtons } from "./ui.js";
 import { sfx } from "./audio.js";
 import { stageShot } from "./shots.js";
@@ -79,6 +80,9 @@ export function newExpedition(seed, difficultyId = "standard") {
     dockStation: null,
     dockMessage: "",
     routeTargetId: null,
+    routePlan: null,
+    discoveryCard: null,
+    surveyPreview: null,
     freshLogSol: -1,
     freshLogText: "",
     freshLogAt: -99,
@@ -109,6 +113,29 @@ export function addLog(state, text, detail = "", kind = "find") {
 function showMessage(state, text, seconds = 3.2) {
   state.message = text;
   state.messageUntil = state.time + seconds;
+}
+
+// A discovery card lands when a survey or rescue completes: what was found,
+// what it paid, and the route decision it creates — push on to the next
+// wonder, or swing by a port while the tank still allows it. The advice
+// line tracks the ship while the card is up, so it never quotes a stale leg.
+export function discoveryAdvice(state) {
+  const lowFuel = state.ship.fuel < state.ship.maxFuel * 0.32;
+  return lowFuel
+    ? `Tank low — nearest port: ${nearestPortAdvice(state)}`
+    : nextTargetAdvice(state);
+}
+
+export function showDiscoveryCard(state, body, reward, kind) {
+  state.discoveryCard = {
+    title: kind === "rescue" ? `Crew rescued: ${body.name}` : body.name,
+    subtitle: kind === "rescue" ? "Distress beacon answered" : body.label,
+    samples: reward.samples,
+    coins: reward.coins,
+    advice: discoveryAdvice(state),
+    wonder: body.kind === "wonder",
+    until: state.time + 9,
+  };
 }
 
 export function launch(state) {
@@ -176,6 +203,7 @@ function updateIdentify(state) {
 function updateSurvey(state, dt) {
   const near = nearestBody(state.world, state.ship, (b) => b.state === "identified" && b.kind !== "station" && b.kind !== "home" && b.kind !== "beacon");
   state.surveyTargetId = null;
+  state.surveyPreview = null;
   if (!near || near.distance > CONFIG.surveyRange + near.body.radius * 0.4) {
     for (const b of state.world.bodies) {
       if (b.state === "identified") b.surveyProgress = Math.max(0, b.surveyProgress - dt * 0.15);
@@ -184,6 +212,7 @@ function updateSurvey(state, dt) {
   }
   const body = near.body;
   state.surveyTargetId = body.id;
+  state.surveyPreview = surveyPreview(state, body);
   const speed = shipSpeed(state.ship);
   if (speed <= CONFIG.surveyMaxSpeed) {
     // The pulsar only yields to a survey flown in rhythm with its beam:
@@ -216,6 +245,8 @@ function updateSurvey(state, dt) {
         `+${reward.samples} samples · +${reward.coins} starcoins`,
         isWonder ? "wonder" : "find"
       );
+      updateRouteTarget(state);
+      showDiscoveryCard(state, body, reward, "survey");
       if (isWonder) {
         const done = wondersSurveyed(state.world);
         showMessage(state, done >= CONFIG.wondersRequired
@@ -227,6 +258,7 @@ function updateSurvey(state, dt) {
         sound(state, () => sfx.surveyDone());
       }
       state.surveyTargetId = null;
+      state.surveyPreview = null;
     }
   } else {
     body.surveyProgress = Math.max(0, body.surveyProgress - dt * 0.1);
@@ -262,12 +294,17 @@ function updateBeacons(state, dt) {
         state.samples += reward.samples;
         state.coins += reward.coins;
         addLog(state, `Crew rescued: ${body.name}`, `+${reward.samples} samples · +${reward.coins} starcoins`, "wonder");
+        showDiscoveryCard(state, body, reward, "rescue");
         showMessage(state, `🆘 ${body.name} crew safe aboard! +${reward.coins} starcoins`, 4);
         sound(state, () => sfx.wonderDone());
       }
     } else if (dist <= CONFIG.beaconRescueRange) {
       state.hint = `Too fast to rescue ${body.name} — brake with X and hold station`;
       state.hintWarn = true;
+    } else if (body.rescueProgress > 0) {
+      // Drifting away mid-rescue: the transfer unwinds slowly, so a brief
+      // pass never leaves a phantom "RESCUING" state on the chart.
+      body.rescueProgress = Math.max(0, body.rescueProgress - dt * 0.2);
     }
   }
 }
@@ -354,6 +391,11 @@ export function stepPlaying(state, dt, thrustVec) {
         : "";
   updateParticles(state, dt);
   updateRouteTarget(state);
+  state.routePlan = planRoute(state);
+  if (state.discoveryCard) {
+    if (state.time > state.discoveryCard.until) state.discoveryCard = null;
+    else state.discoveryCard.advice = discoveryAdvice(state);
+  }
 
   // Storm damage.
   const storm = insideStorm(state.world, state.ship);

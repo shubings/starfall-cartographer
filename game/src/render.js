@@ -74,6 +74,16 @@ export function createRenderer(canvas) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
       ctx.fill();
+      // A brighter core inside the wash, so the nebula reads as a place
+      // with depth rather than a flat tint.
+      const core = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 0.42);
+      core.addColorStop(0, neb.color);
+      core.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.globalAlpha = Math.min(0.5, neb.alpha * 1.9);
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
 
@@ -85,6 +95,17 @@ export function createRenderer(canvas) {
         : { x: view.cx + (star.x - view.camX * factors[star.layer]) * view.scale, y: view.cy + (star.y - view.camY * factors[star.layer]) * view.scale };
       if (p.x < -4 || p.y < -4 || p.x > viewW + 4 || p.y > viewH + 4) continue;
       const tw = 0.65 + 0.35 * Math.sin(state.time * 1.7 + star.twinkle);
+      // The brightest near stars carry a soft glow halo.
+      if (star.layer === 2 && star.size > 1.9 && !view.chart) {
+        const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, star.size * 5);
+        halo.addColorStop(0, "rgba(191,219,254,0.35)");
+        halo.addColorStop(1, "rgba(191,219,254,0)");
+        ctx.globalAlpha = tw;
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, star.size * 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.globalAlpha = (0.35 + star.layer * 0.25) * tw;
       ctx.fillStyle = star.layer === 2 ? "#ffffff" : "#c7d2fe";
       ctx.beginPath();
@@ -187,6 +208,14 @@ export function createRenderer(canvas) {
       }
     }
     const aurora = pal.kind === "ice" || pal.kind === "verdant";
+    // Night-side city lights on inhabited-feeling worlds: warm pinpoints
+    // clustered on the dark limb, seeded like everything else here.
+    const cityLights = [];
+    if (pal.kind === "ocean" || pal.kind === "verdant") {
+      for (let i = 0; i < 14; i++) {
+        cityLights.push({ ox: rng.range(0.15, 0.8), oy: rng.range(-0.65, 0.65), r: rng.range(0.012, 0.03) });
+      }
+    }
 
     if (body.ringed) {
       ctx.save();
@@ -204,6 +233,17 @@ export function createRenderer(canvas) {
       ctx.stroke();
       ctx.restore();
     }
+
+    // Atmosphere halo: the planet's own light spilling past its limb.
+    const halo = ctx.createRadialGradient(x, y, r * 0.9, x, y, r * 1.45);
+    halo.addColorStop(0, pal.light);
+    halo.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
 
     const sphere = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, r * 0.1, x, y, r * 1.05);
     sphere.addColorStop(0, pal.light);
@@ -262,6 +302,22 @@ export function createRenderer(canvas) {
     shade.addColorStop(1, "rgba(2,6,23,0.55)");
     ctx.fillStyle = shade;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    // City lights wake up inside the shadow.
+    for (const light of cityLights) {
+      const lx = x + light.ox * r;
+      const ly = y + light.oy * r;
+      if (Math.hypot(light.ox, light.oy) > 0.92) continue;
+      ctx.fillStyle = "rgba(253,224,71,0.85)";
+      ctx.beginPath();
+      ctx.arc(lx, ly, Math.max(1, light.r * r), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Rim light on the sunward limb.
+    ctx.strokeStyle = "rgba(255,255,255,0.5)";
+    ctx.lineWidth = Math.max(1.2, r * 0.035);
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.99, Math.PI * 1.02, Math.PI * 1.52);
+    ctx.stroke();
     // Ring shadow: the front ring throws a soft band across the equator.
     if (body.ringed) {
       ctx.save();
@@ -370,27 +426,42 @@ export function createRenderer(canvas) {
   }
 
   function drawPulsar(x, y, r, time) {
-    const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 4.2);
-    glow.addColorStop(0, "rgba(191,219,254,0.85)");
-    glow.addColorStop(0.25, "rgba(96,165,250,0.35)");
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 5.6);
+    glow.addColorStop(0, "rgba(191,219,254,0.9)");
+    glow.addColorStop(0.22, "rgba(96,165,250,0.42)");
     glow.addColorStop(1, "rgba(96,165,250,0)");
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(x, y, r * 4.2, 0, Math.PI * 2);
+    ctx.arc(x, y, r * 5.6, 0, Math.PI * 2);
     ctx.fill();
+    // Accretion ring feeding the star.
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.4);
+    ctx.strokeStyle = "rgba(147,197,253,0.55)";
+    ctx.lineWidth = Math.max(2, r * 0.09);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.7, r * 0.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(219,234,254,0.3)";
+    ctx.lineWidth = Math.max(1.2, r * 0.05);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 2.15, r * 0.62, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
     // Twin rotating beams.
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(time * 0.9);
     for (const dir of [0, Math.PI]) {
-      const beam = ctx.createLinearGradient(0, 0, Math.cos(dir) * r * 5, Math.sin(dir) * r * 5);
-      beam.addColorStop(0, "rgba(219,234,254,0.8)");
+      const beam = ctx.createLinearGradient(0, 0, Math.cos(dir) * r * 6.5, Math.sin(dir) * r * 6.5);
+      beam.addColorStop(0, "rgba(219,234,254,0.9)");
       beam.addColorStop(1, "rgba(219,234,254,0)");
       ctx.fillStyle = beam;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(dir - 0.09) * r * 5, Math.sin(dir - 0.09) * r * 5);
-      ctx.lineTo(Math.cos(dir + 0.09) * r * 5, Math.sin(dir + 0.09) * r * 5);
+      ctx.lineTo(Math.cos(dir - 0.13) * r * 6.5, Math.sin(dir - 0.13) * r * 6.5);
+      ctx.lineTo(Math.cos(dir + 0.13) * r * 6.5, Math.sin(dir + 0.13) * r * 6.5);
       ctx.closePath();
       ctx.fill();
     }
@@ -503,7 +574,7 @@ export function createRenderer(canvas) {
 
   // A distress beacon: a stranded pod broadcasting SOS rings. Rescued
   // pods fly a green steady light; expired ones drift dark.
-  function drawBeacon(body, x, y, r, time) {
+  function drawBeacon(state, body, x, y, r, time) {
     const rescued = body.state === "rescued";
     const expired = body.state === "expired";
     if (!expired) {
@@ -544,7 +615,8 @@ export function createRenderer(canvas) {
       ctx.textAlign = "center";
       ctx.fillText("SOS", x, y - r * 1.15);
     }
-    if (body.rescueProgress > 0 && body.state === "identified") {
+    const shipNear = Math.hypot(state.ship.x - body.x, state.ship.y - body.y) <= CONFIG.beaconRescueRange + 40;
+    if (body.rescueProgress > 0 && body.state === "identified" && shipNear) {
       ctx.strokeStyle = "rgba(251,146,60,0.3)";
       ctx.lineWidth = 5;
       ctx.beginPath();
@@ -585,8 +657,8 @@ export function createRenderer(canvas) {
   function drawBodyLabel(body, x, y, r, view) {
     const isWonder = body.kind === "wonder";
     const isBeacon = body.kind === "beacon";
-    const nameSize = view.chart ? 14 : 19;
-    const subSize = view.chart ? 11 : 13.5;
+    const nameSize = view.chart ? 14.5 : 20.5;
+    const subSize = view.chart ? 11 : 14;
     ctx.textAlign = "center";
     ctx.font = `bold ${nameSize}px ${FONT}`;
     const name = isWonder ? `★ ${body.name}` : isBeacon && body.state !== "rescued" && body.state !== "expired" ? `🆘 ${body.name}` : body.name;
@@ -711,7 +783,7 @@ export function createRenderer(canvas) {
     else if (body.kind === "wonder" && body.wonderKind === "ark") drawArk(p.x, p.y, r, state.time);
     else if (body.kind === "ruin") drawRuin(p.x, p.y, r, state.time);
     else if (body.kind === "signal") drawSignal(p.x, p.y, r, state.time);
-    else if (body.kind === "beacon") drawBeacon(body, p.x, p.y, Math.max(16, r), state.time);
+    else if (body.kind === "beacon") drawBeacon(state, body, p.x, p.y, Math.max(16, r), state.time);
     else drawPlanetSphere(body, p.x, p.y, r, state.time);
 
     if (body.state === "surveyed" || body.state === "rescued") {
@@ -725,31 +797,103 @@ export function createRenderer(canvas) {
   }
 
   function drawRoute(state, view) {
-    if (!view.chart) return;
-    const target = state.world.bodies.find((b) => b.id === state.routeTargetId);
-    if (!target) return;
+    const plan = state.routePlan;
+    if (!plan) return;
+    const target = plan.target;
     const a = toScreen(view, state.ship.x, state.ship.y);
     const b = toScreen(view, target.x, target.y);
-    ctx.strokeStyle = "rgba(253,224,71,0.85)";
-    ctx.lineWidth = 2.5;
+
+    if (!view.chart) {
+      // Flying view: a guidance line toward the target wonder, ending in
+      // an arrowhead at the play-area edge when the target is off-screen.
+      if (state.mode !== "playing") return;
+      const playRight = viewW - LOG_PANEL_WIDTH - 14;
+      const ex = Math.min(Math.max(b.x, 16), playRight);
+      const ey = Math.min(Math.max(b.y, 126), viewH - 16);
+      ctx.strokeStyle = plan.reachable ? "rgba(253,224,71,0.55)" : "rgba(251,146,60,0.6)";
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([9, 8]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const angle = Math.atan2(ey - a.y, ex - a.x);
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(angle);
+      ctx.fillStyle = plan.reachable ? "rgba(253,224,71,0.9)" : "rgba(251,146,60,0.95)";
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(-6, -6.5);
+      ctx.lineTo(-6, 6.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // Chart view: the fuel-range ring around the ship, the plotted route
+    // with its fuel cost, and the refuel stop when the tank falls short.
+    const ringR = plan.rangeUnits * view.scale;
+    ctx.strokeStyle = "rgba(103,232,249,0.6)";
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([7, 6]);
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(103,232,249,0.10)";
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, ringR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#a5f3fc";
+    ctx.font = `bold 13px ${FONT}`;
+    ctx.textAlign = "center";
+    // Keep the ring's label on the chart even when the ring itself
+    // extends past the sector edge.
+    ctx.fillText(`FUEL RANGE ~${plan.rangeUnits}u`, a.x, Math.max(132, a.y - ringR - 8));
+
+    ctx.strokeStyle = plan.reachable ? "rgba(253,224,71,0.9)" : "rgba(251,146,60,0.9)";
+    ctx.lineWidth = 2.6;
     ctx.setLineDash([10, 7]);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
     ctx.setLineDash([]);
-    // Midpoint distance tag.
-    const dist = Math.round(Math.hypot(target.x - state.ship.x, target.y - state.ship.y));
-    const mx = (a.x + b.x) / 2;
-    const my = (a.y + b.y) / 2;
-    ctx.fillStyle = "rgba(2,6,23,0.8)";
+
+    if (plan.stop) {
+      const s = toScreen(view, plan.stop.x, plan.stop.y);
+      ctx.strokeStyle = "#fb923c";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, Math.max(16, plan.stop.radius * view.scale + 9), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#fed7aa";
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.fillText("REFUEL STOP", s.x, s.y - Math.max(16, plan.stop.radius * view.scale + 9) - 7);
+    }
+
+    // Route tag near the ship end of the line: distance, fuel cost, and
+    // the verdict in one line, clear of the target's own label cluster.
+    const verdict = plan.reachable ? "tank OK" : plan.stop ? `via ${plan.stop.name}` : "tank short";
+    const tag = `Route: ${plan.distance}u · ~${plan.fuelCost} fuel · ${verdict}`;
+    const mx = a.x + (b.x - a.x) * 0.36 - 98;
+    const my = a.y + (b.y - a.y) * 0.36;
+    ctx.font = `bold 14.5px ${FONT}`;
+    const tagW = ctx.measureText(tag).width + 22;
+    ctx.fillStyle = "rgba(2,6,23,0.85)";
     ctx.beginPath();
-    ctx.roundRect(mx - 78, my - 30, 156, 24, 6);
+    ctx.roundRect(mx - tagW / 2, my - 32, tagW, 25, 6);
     ctx.fill();
-    ctx.fillStyle = "#fde68a";
-    ctx.font = `bold 14px ${FONT}`;
+    ctx.strokeStyle = plan.reachable ? "rgba(253,224,71,0.6)" : "rgba(251,146,60,0.7)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = plan.reachable ? "#fde68a" : "#fed7aa";
     ctx.textAlign = "center";
-    ctx.fillText(`Route: ${dist} units`, mx, my - 13);
+    ctx.fillText(tag, mx, my - 15);
     ctx.fillStyle = "#fde68a";
     ctx.font = `bold 15px ${FONT}`;
     ctx.fillText("TARGET WONDER", b.x, b.y - Math.max(10, target.radius * view.scale) - 14);
@@ -758,7 +902,17 @@ export function createRenderer(canvas) {
   function drawShip(state, view) {
     const ship = state.ship;
     const p = toScreen(view, ship.x, ship.y);
-    const s = view.chart ? 1.15 : 1.3;
+    const s = view.chart ? 1.15 : 1.5;
+    // A soft engine glow under the hull so the ship reads at a glance.
+    if (!view.chart) {
+      const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 46);
+      glow.addColorStop(0, "rgba(125,211,252,0.22)");
+      glow.addColorStop(1, "rgba(125,211,252,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 46, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.scale(s, s);
@@ -836,15 +990,17 @@ export function createRenderer(canvas) {
     ctx.stroke();
     ctx.restore();
 
-    // Name tag under the ship.
+    // Name tag under the ship (chart view keeps the centre uncluttered:
+    // the route line already says which marker is the ship).
+    if (view.chart) return;
     ctx.fillStyle = "rgba(2,6,23,0.7)";
     ctx.beginPath();
-    ctx.roundRect(p.x - 52, p.y + 24 * s, 104, 20, 5);
+    ctx.roundRect(p.x - 60, p.y + 24 * s, 120, 22, 5);
     ctx.fill();
     ctx.fillStyle = "#e0f2fe";
-    ctx.font = `bold 12.5px ${FONT}`;
+    ctx.font = `bold 13.5px ${FONT}`;
     ctx.textAlign = "center";
-    ctx.fillText("SSV CARTOGRAPHER", p.x, p.y + 24 * s + 14.5);
+    ctx.fillText("SSV CARTOGRAPHER", p.x, p.y + 24 * s + 15.5);
 
     // Scan-range hint ring (very faint) in normal view.
     if (!view.chart && state.scanCooldown <= 0 && state.mode === "playing") {

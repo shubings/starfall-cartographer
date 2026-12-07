@@ -92,6 +92,12 @@ export function createWorld(seed) {
 
   // Escort planets: two worlds in orbit near each wonder, so the deep sector
   // rewards the trip out and every wonder approach has charted company.
+  // Escorts wear deliberately distinct palettes (ocean, ember, ice...) so a
+  // wonder approach reads as three different places in one frame. The rng
+  // pick still runs to keep the seeded stream identical; the rotation below
+  // only overrides which palette the escort wears.
+  const escortPalettes = [PLANET_KINDS[0], PLANET_KINDS[4], PLANET_KINDS[2], PLANET_KINDS[5], PLANET_KINDS[1], PLANET_KINDS[3]];
+  let escortIndex = 0;
   for (const wonder of bodies.filter((b) => b.kind === "wonder")) {
     // Escorts sit on the home-facing approach side, fanned ±30 degrees, so a
     // pilot arriving from Home Port meets charted company before the wonder.
@@ -105,7 +111,9 @@ export function createWorld(seed) {
         if (Math.hypot(candidate.x, candidate.y) < CONFIG.sectorRadius - 120 && farEnough(candidate, bodies, 240)) pos = candidate;
       }
       if (!pos) continue;
-      const palette = rng.pick(PLANET_KINDS);
+      rng.pick(PLANET_KINDS); // keep the seeded stream; palette comes from the rotation
+      const palette = escortPalettes[escortIndex % escortPalettes.length];
+      escortIndex += 1;
       const reward = CONFIG.rewards.planet;
       bodies.push(makeBody({
         kind: "planet", name: generateBodyName(rng, usedNames), label: palette.label,
@@ -211,7 +219,7 @@ export function createWorld(seed) {
       y: rng.range(-CONFIG.sectorRadius, CONFIG.sectorRadius),
       radius: rng.range(320, 760),
       color: rng.pick(nebulaColors),
-      alpha: rng.range(0.10, 0.22),
+      alpha: rng.range(0.13, 0.26),
     });
   }
   const stars = [];

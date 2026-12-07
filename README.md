@@ -38,8 +38,17 @@ stranded crews while their life support lasts.
   refuels, hull repairs, and three upgrade tracks (bigger fuel tank, wider
   scan array, stronger engine), each with four levels. Home Port refuels
   and repairs for free.
-- **Tab / M** — star chart: the whole sector with storm zones shaded and a
-  dashed route plotted to your target wonder.
+- **Tab / M** — star chart: the whole sector with storm zones shaded, a
+  dashed route plotted to your target wonder with its fuel cost, a cyan
+  fuel-range ring showing how far your tank reaches, and a REFUEL STOP
+  marker on the best port when the leg outruns the tank. While flying, a
+  route chip under the objective prices the next leg (distance, heading,
+  fuel, verdict) and a guidance line points the way.
+- **Discovery cards** — every completed survey or rescue lands as a card:
+  what was found, what it paid, and the next move it creates (push on to
+  the next wonder, or swing by a port while the tank allows). Holding
+  position to survey first shows a preview of the payout and whether the
+  leg home still fits the tank.
 - **Enter, or click/tap the green LAUNCH button** — launch from the title
   screen (charter buttons are clickable too). **R** — start a new sector
   after victory or defeat. **Esc** — undock.
@@ -73,6 +82,7 @@ Screenshot scenes are staged deterministically with
 - `game/src/config.js` — tuning constants, upgrade catalogue, rating bands
 - `game/src/random.js` — mulberry32 seeded RNG + procedural body names
 - `game/src/world.js` — seeded sector generation, survey/upgrade rules
+- `game/src/route.js` — route planning: fuel estimates, fuel-range ring, refuel stops, next-target advice
 - `game/src/ship.js` — thrust + inertia drift physics
 - `game/src/render.js` — star chart, procedural planets, nebula, parallax
 - `game/src/ui.js` — HUD, discovery log, minimap, title/dock/settlement screens

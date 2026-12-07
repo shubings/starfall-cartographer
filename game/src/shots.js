@@ -5,6 +5,7 @@
 import { CONFIG } from "./config.js";
 import { distanceBetween, nearestBody, wondersSurveyed } from "./world.js";
 import { shipSpeed, brakeVector } from "./ship.js";
+import { planRoute } from "./route.js";
 
 const DT = 1 / 60;
 
@@ -125,10 +126,12 @@ function snapCamera(state) {
 
 // --- Scenes --------------------------------------------------------------------
 
-// 1-cover: the expedition mid-flight at the ringed giant — the wonder just
-// surveyed (WONDERS 1/3, fresh log entry on top), healthy fuel after a
-// station stop, ship thrusting past with a scan pulse still expanding, and
-// a second beacon calling off-frame.
+// 1-cover: the expedition at the ringed giant in the moment its survey
+// lands — WONDERS 1/3, the discovery card still up with its reward and
+// next-move advice, the route chip pricing the leg to the next wonder, a
+// guidance line pointing onward, escorts surveyed either side, and a scan
+// pulse still expanding. The giant is surveyed LAST so the card and the
+// fresh log entry are the frame's headline.
 function stageCover(state, api) {
   api.launch(state);
   const giant = wonderByKind(state, "ringed");
@@ -137,27 +140,27 @@ function stageCover(state, api) {
   const firstBeacon = nearestBeacon(state, state.ship);
   if (firstBeacon) rescueBeacon(state, api, firstBeacon.body);
   refuelIfNeeded(state, api, 50);
-  // Survey two escort planets on the way in for a lived-in log.
+  // Survey two escort planets on the way in for a lived-in log, then top
+  // the tank up so the HUD reads healthy for the deep run.
   const escorts = planetsNear(state, giant, 900);
   if (escorts[0]) surveyBody(state, api, escorts[0]);
   refuelIfNeeded(state, api, 45);
   if (escorts[1]) surveyBody(state, api, escorts[1]);
-  // Survey the giant itself so the cover shows real progress, then top up
-  // fuel so the HUD reads healthy, not stranded.
-  surveyBody(state, api, giant);
-  refuelIfNeeded(state, api, 85);
+  refuelIfNeeded(state, api, 80);
   // Identify another beacon near the giant so its SOS edge marker shows.
   const nearBeacon = nearestBeacon(state, giant);
   if (nearBeacon && nearBeacon.distance < 1400) identifyBeacon(state, api, nearBeacon.body);
+  // Survey the giant itself last: the discovery card it raises is the
+  // cover's centrepiece, so the pose that follows stays short.
+  surveyBody(state, api, giant);
 
   // Final pose: ship below-left of the giant, thrusting up toward it with
   // the exhaust trail lit; a fresh scan pulse mid-expansion sells the
   // "scan to reveal" verb in a still frame.
-  flyTo(state, api, giant.x - 330, giant.y + 190, { arriveDist: 24, cruiseSpeed: 170, scanEvery: 2.4 });
-  scanAndSettle(state, api, 1.2);
+  flyTo(state, api, giant.x - 340, giant.y + 215, { arriveDist: 24, cruiseSpeed: 190, scanEvery: 2.4 });
   api.fireScan(state);
-  const toward = steerTo(state, giant.x, giant.y, 120);
-  for (let i = 0; i < 30; i++) step(state, api, toward);
+  const toward = steerTo(state, giant.x, giant.y, 130);
+  for (let i = 0; i < 18; i++) step(state, api, toward);
   // Highlight the wonder-surveyed entry: it is the cover's headline.
   const wonderEntry = [...state.log].reverse().find((e) => e.kind === "wonder" && e.text.includes("surveyed"));
   if (wonderEntry) {
@@ -165,8 +168,13 @@ function stageCover(state, api) {
     state.freshLogText = wonderEntry.text;
   }
   state.freshLogAt = state.time;
+  state.routePlan = planRoute(state);
   snapCamera(state);
-  state.camera.y += 46;
+  // Frame the giant clear of the objective bar, lift the escort labels
+  // above the bottom-centre discovery-card zone, and slide the southern
+  // escort clear of the card's right edge.
+  state.camera.x += 5;
+  state.camera.y -= 15;
 }
 
 // 2-survey: mid-survey of the Vigil Pulsar inside a beam window — twin
@@ -197,14 +205,18 @@ function stageSurvey(state, api) {
   api.fireScan(state);
   for (let i = 0; i < 14; i++) step(state, api, brakeVector(state.ship));
   state.freshLogAt = state.time;
-  // Frame the pulsar near centre with the ship beside it; nudging the
-  // camera down keeps the northern planet out of the HUD band.
-  state.camera.x = pulsar.x - 90;
-  state.camera.y = pulsar.y + 90;
+  state.routePlan = planRoute(state);
+  // Frame the pulsar large near centre with the ship beside it and the
+  // surveyed escort in shot: camera on the ship–pulsar midpoint, dropped
+  // enough that the northern escort clears the HUD band.
+  state.camera.x = (state.ship.x + pulsar.x) / 2 - 30;
+  state.camera.y = (state.ship.y + pulsar.y) / 2 + 160;
 }
 
-// 3-map: chart view — full sector, plotted route to the target wonder,
-// station markers, storm zones shaded.
+// 3-map: chart view — full sector, plotted route to the target wonder with
+// its fuel cost, the cyan fuel-range ring around the ship, station markers,
+// storm zones shaded. No refuel on the way back: the partial tank is what
+// makes the ring and the route verdict mean something.
 function stageMap(state, api) {
   api.launch(state);
   const giant = wonderByKind(state, "ringed");
@@ -214,10 +226,17 @@ function stageMap(state, api) {
   // to a named target wonder...
   flyTo(state, api, giant.x - 230, giant.y - 40, { arriveDist: 28, scanEvery: 2.2 });
   scanAndSettle(state, api, 1.5);
+  // Survey both escorts beside the giant too, so the chart shows
+  // deep-sector progress and the tank has genuinely been spent getting
+  // there — a partial tank is what makes the fuel ring readable.
+  const escorts = planetsNear(state, giant, 900).filter((p) => p.state !== "surveyed");
+  if (escorts[0]) surveyBody(state, api, escorts[0]);
+  refuelIfNeeded(state, api, 30); // safety only: never strand the staging
+  if (escorts[1]) surveyBody(state, api, escorts[1]);
   // Chart a distress beacon too, so the star chart carries its SOS label.
   const beacon = nearestBeacon(state, state.ship);
   if (beacon) identifyBeacon(state, api, beacon.body);
-  refuelIfNeeded(state, api, 40);
+  refuelIfNeeded(state, api, 28);
   // ...then fall back to a point midway home, offset sideways, so the
   // plotted route crosses the chart diagonally. Nudge the pose until it is
   // clear of every charted body (no accidental survey or dock prompt).
@@ -234,9 +253,12 @@ function stageMap(state, api) {
   flyTo(state, api, backX, backY, { arriveDist: 26, scanEvery: 2.6 });
   for (const b of state.world.bodies) b.surveyProgress = 0;
   state.surveyTargetId = null;
+  state.surveyPreview = null;
+  state.discoveryCard = null;
   state.hint = "";
   state.hintWarn = false;
   state.routeTargetId = giant.id;
+  state.routePlan = planRoute(state);
   state.camera.chart = true;
   state.freshLogAt = state.time;
 }

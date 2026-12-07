@@ -124,6 +124,9 @@ export function drawHud(ctx, state, view) {
   drawLogPanel(ctx, state, view);
   drawMinimap(ctx, state, view);
   drawObjective(ctx, state, view);
+  drawNextTargetChip(ctx, state, view);
+  drawSurveyPreviewChip(ctx, state, view);
+  drawDiscoveryCard(ctx, state, view);
   drawMessage(ctx, state, view);
   if (state.touchUsed && state.mode === "playing") drawTouchControls(ctx, state, view);
 }
@@ -305,12 +308,83 @@ function drawObjective(ctx, state, view) {
   ctx.fillText(text, 30, 97, w - 24);
 }
 
+// The route decision, always on screen while flying: the next wonder, how
+// far it is, what the leg costs in fuel, and whether the tank covers it.
+function drawNextTargetChip(ctx, state, view) {
+  if (state.mode !== "playing" || view.chart) return;
+  const plan = state.routePlan;
+  if (!plan) return;
+  const verdict = plan.reachable
+    ? { text: "tank covers it", color: "#86efac" }
+    : plan.stop && plan.stopReachable
+      ? { text: `refuel at ${plan.stop.name}`, color: "#fcd34d" }
+      : { text: "tank short — find a port", color: "#fca5a5" };
+  const main = `→ ★ ${plan.target.name} · ${plan.distance}u ${plan.heading} · ~${plan.fuelCost} fuel`;
+  ctx.font = `bold 16px ${FONT}`;
+  const w = ctx.measureText(`${main} · ${verdict.text}`).width + 30;
+  panel(ctx, 16, 114, Math.min(w, view.w - 360), 32, 8);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#fef9c3";
+  ctx.fillText(main, 30, 136);
+  const mainW = ctx.measureText(main).width;
+  ctx.fillStyle = verdict.color;
+  ctx.fillText(` · ${verdict.text}`, 30 + mainW, 136);
+}
+
+// What holding still here pays, and whether home is still reachable after
+// it — surveying now vs pushing on, priced before the ring fills.
+function drawSurveyPreviewChip(ctx, state, view) {
+  if (state.mode !== "playing" || view.chart || !state.surveyPreview || state.discoveryCard) return;
+  const p = state.surveyPreview;
+  const text = `Survey pays +${p.samples} samples · +${p.coins} starcoins · home leg ~${p.homeFuel} fuel ${p.homeReachable ? "✓" : "✗ refuel first"}`;
+  ctx.font = `bold 15.5px ${FONT}`;
+  const w = ctx.measureText(text).width + 30;
+  const x = (view.w - 332 - w) / 2;
+  const y = view.h - 58;
+  panel(ctx, x, y, w, 34, 8);
+  ctx.fillStyle = p.homeReachable ? "#bbf7d0" : "#fcd34d";
+  ctx.textAlign = "center";
+  ctx.fillText(text, x + w / 2, y + 22);
+}
+
+// The discovery card: a find lands with its reward and the next-move advice
+// it creates, big enough to read at a glance.
+function drawDiscoveryCard(ctx, state, view) {
+  const card = state.discoveryCard;
+  if (!card || state.mode !== "playing" || view.chart) return;
+  const w = 500;
+  const h = 118;
+  const x = (view.w - 332 - w) / 2;
+  const y = view.h - h - 24;
+  ctx.fillStyle = "rgba(5,10,24,0.92)";
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 12);
+  ctx.fill();
+  ctx.strokeStyle = card.wonder ? "#fbbf24" : "#4ade80";
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.textAlign = "center";
+  ctx.font = `bold 13px ${FONT}`;
+  ctx.fillStyle = card.wonder ? "#fde68a" : "#86efac";
+  ctx.fillText(card.wonder ? "★ WONDER SURVEYED" : "DISCOVERY LOGGED", x + w / 2, y + 24);
+  ctx.font = `bold 24px ${FONT}`;
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillText(card.title, x + w / 2, y + 54);
+  ctx.font = `16px ${FONT}`;
+  ctx.fillStyle = "#a5b4fc";
+  ctx.fillText(`${card.subtitle} · +${card.samples} samples · +${card.coins} starcoins`, x + w / 2, y + 78);
+  ctx.font = `bold 15px ${FONT}`;
+  ctx.fillStyle = "#fef9c3";
+  ctx.fillText(card.advice, x + w / 2, y + 102, w - 28);
+}
+
 function drawMessage(ctx, state, view) {
-  if (!state.message || state.time > state.messageUntil) return;
+  if (!state.message || state.time > state.messageUntil || view.chart) return;
   ctx.font = `bold 22px ${FONT}`;
   const w = ctx.measureText(state.message).width + 44;
   const x = (view.w - 332 - w) / 2;
-  const y = 122;
+  // Below the objective + route-chip stack so the banner never covers them.
+  const y = 158;
   panel(ctx, x, y, w, 42, 9);
   ctx.fillStyle = "#fef9c3";
   ctx.textAlign = "center";
@@ -350,7 +424,7 @@ export function drawScreens(ctx, state, view) {
     ctx.font = `bold 17px ${FONT}`;
     ctx.fillStyle = "#fde68a";
     ctx.textAlign = "center";
-    ctx.fillText("STAR CHART — dashed line plots your route to the target wonder · Tab / M to return", (view.w - 332) / 2, view.h - 14);
+    ctx.fillText("STAR CHART — dashed line plots your route · cyan ring is your fuel range · Tab / M to return", (view.w - 332) / 2, view.h - 14);
   }
 }
 

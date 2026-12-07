@@ -1,6 +1,1 @@
-[
-  { "name": "1-cover.jpg", "query": "?shot=cover&seed=7" },
-  { "name": "2-howto.jpg", "query": "?shot=title&seed=7" },
-  { "name": "3-survey.jpg", "query": "?shot=survey&seed=7" },
-  { "name": "4-return.jpg", "query": "?shot=return&seed=7" }
-]
+[{"name":"1-cover.jpg","query":"?shot=cover&seed=7"},{"name":"2-map.jpg","query":"?shot=map&seed=7"},{"name":"3-survey.jpg","query":"?shot=survey&seed=7"},{"name":"4-return.jpg","query":"?shot=return&seed=7"}]
